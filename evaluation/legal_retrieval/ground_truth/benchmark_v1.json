@@ -1,0 +1,1371 @@
+{
+  "schema_version": "1.0",
+  "benchmark_id": "evidencepilot_legal_retrieval_benchmark_v1",
+  "corpus_id": "evidencepilot_legal_synthetic_v1",
+  "question_count": 50,
+  "labeling_policy": {
+    "evidence_unit": "document_key + physical PDF page + anchor phrases",
+    "chunk_ids": "Resolved only after preparation and indexing; do not hard-code chunk IDs in this file.",
+    "answerability": "unanswerable means the generated corpus intentionally contains no supporting evidence for the requested fact.",
+    "citation_rule": "Every answerable factual claim should be supported by at least one mapped evidence page. Multi-document questions may require more than one document.",
+    "synthetic_only": true
+  },
+  "documents": {
+    "sale_agreement": {
+      "filename": "01_sale_and_purchase_agreement.pdf",
+      "title": "Sale and Purchase Agreement"
+    },
+    "amendment_no_1": {
+      "filename": "02_amendment_no_1.pdf",
+      "title": "Amendment No. 1 to Sale and Purchase Agreement"
+    },
+    "initial_payment_receipt": {
+      "filename": "03_initial_payment_receipt.pdf",
+      "title": "Initial Payment Receipt and Account Summary"
+    },
+    "final_payment_receipt": {
+      "filename": "04_final_payment_receipt.pdf",
+      "title": "Final Balance Payment Receipt"
+    },
+    "late_charge_waiver": {
+      "filename": "05_late_charge_waiver_letter.pdf",
+      "title": "Written Waiver of Late Payment Charge"
+    },
+    "handover_certificate": {
+      "filename": "06_property_handover_certificate.pdf",
+      "title": "Property Handover Certificate"
+    }
+  },
+  "questions": [
+    {
+      "id": "LQ001",
+      "category": "direct_fact",
+      "query": "Who is identified as the seller in the sale agreement?",
+      "answerable": true,
+      "expected_answer": "Ms. Kavya Sharma.",
+      "required_facts": [
+        "seller",
+        "Ms. Kavya Sharma"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Seller",
+            "Kavya Sharma"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ002",
+      "category": "direct_fact",
+      "query": "Who is the buyer under the agreement?",
+      "answerable": true,
+      "expected_answer": "Mr. Arjun Mehta.",
+      "required_facts": [
+        "buyer",
+        "Mr. Arjun Mehta"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Buyer",
+            "Arjun Mehta"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ003",
+      "category": "direct_fact",
+      "query": "On what date was the original sale agreement made?",
+      "answerable": true,
+      "expected_answer": "10 January 2026.",
+      "required_facts": [
+        "10 January 2026",
+        "Agreement Date"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "10 January 2026",
+            "Agreement Date"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ004",
+      "category": "direct_fact",
+      "query": "What is the full address of the property being sold?",
+      "answerable": true,
+      "expected_answer": "42 River View Road, Patna, Bihar 800001.",
+      "required_facts": [
+        "42 River View Road",
+        "Patna",
+        "Bihar",
+        "800001"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Property address",
+            "42 River View Road"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ005",
+      "category": "direct_fact",
+      "query": "What is the agreement reference number?",
+      "answerable": true,
+      "expected_answer": "DEMO-AGR-2026-001.",
+      "required_facts": [
+        "DEMO-AGR-2026-001"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Agreement reference",
+            "DEMO-AGR-2026-001"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ006",
+      "category": "direct_fact",
+      "query": "What is the total sale consideration stated in the original agreement?",
+      "answerable": true,
+      "expected_answer": "INR 48,50,000.",
+      "required_facts": [
+        "INR 48,50,000"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            2
+          ],
+          "anchors": [
+            "total sale consideration",
+            "48,50,000"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ007",
+      "category": "direct_fact",
+      "query": "What was the original contractual due date for the final balance?",
+      "answerable": true,
+      "expected_answer": "15 March 2026.",
+      "required_facts": [
+        "15 March 2026",
+        "Final balance"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            2
+          ],
+          "anchors": [
+            "Final balance",
+            "15 March 2026"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ008",
+      "category": "direct_fact",
+      "query": "What was the original expected handover date before any amendment?",
+      "answerable": true,
+      "expected_answer": "20 March 2026.",
+      "required_facts": [
+        "original expected handover date",
+        "20 March 2026"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            3
+          ],
+          "anchors": [
+            "original expected handover date",
+            "20 March 2026"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ009",
+      "category": "direct_fact",
+      "query": "What daily late-payment charge rate does the original agreement specify?",
+      "answerable": true,
+      "expected_answer": "0.05% of the overdue instalment per calendar day.",
+      "required_facts": [
+        "0.05%",
+        "per calendar day"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            3
+          ],
+          "anchors": [
+            "0.05%",
+            "each calendar day"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ010",
+      "category": "direct_fact",
+      "query": "For how many calendar days is the late-payment charge capped?",
+      "answerable": true,
+      "expected_answer": "10 calendar days.",
+      "required_facts": [
+        "10 calendar days"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            3
+          ],
+          "anchors": [
+            "capped at 10 calendar days"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ011",
+      "category": "identifier_lookup",
+      "query": "What property reference number is recorded in the sale agreement?",
+      "answerable": true,
+      "expected_answer": "PROP-DEMO-042.",
+      "required_facts": [
+        "PROP-DEMO-042"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Property reference",
+            "PROP-DEMO-042"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ012",
+      "category": "identifier_lookup",
+      "query": "Find the property reference appearing in Amendment No. 1.",
+      "answerable": true,
+      "expected_answer": "PROP-DEMO-042.",
+      "required_facts": [
+        "PROP-DEMO-042"
+      ],
+      "evidence": [
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            1,
+            2
+          ],
+          "anchors": [
+            "PROP-DEMO-042"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ013",
+      "category": "identifier_lookup",
+      "query": "Search the final payment receipt for its property reference.",
+      "answerable": true,
+      "expected_answer": "PROP-DEMO-042.",
+      "required_facts": [
+        "PROP-DEMO-042"
+      ],
+      "evidence": [
+        {
+          "document_key": "final_payment_receipt",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Property reference",
+            "PROP-DEMO-042"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ014",
+      "category": "identifier_lookup",
+      "query": "Does the indexed matter contain property reference PROP-DEMO-099?",
+      "answerable": false,
+      "expected_answer": null,
+      "required_facts": [],
+      "expected_abstention": "The requested property reference is not present in the indexed corpus.",
+      "evidence": []
+    },
+    {
+      "id": "LQ015",
+      "category": "table_retrieval",
+      "query": "According to the payment schedule, how much was the booking advance and when was it due?",
+      "answerable": true,
+      "expected_answer": "INR 5,00,000, due 10 January 2026.",
+      "required_facts": [
+        "Booking advance",
+        "5,00,000",
+        "10 January 2026"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            2
+          ],
+          "anchors": [
+            "Booking advance",
+            "5,00,000",
+            "10 January 2026"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ016",
+      "category": "table_retrieval",
+      "query": "What amount was due for the second instalment, and on what date?",
+      "answerable": true,
+      "expected_answer": "INR 12,50,000, due 20 February 2026.",
+      "required_facts": [
+        "Second instalment",
+        "12,50,000",
+        "20 February 2026"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            2
+          ],
+          "anchors": [
+            "Second instalment",
+            "12,50,000",
+            "20 February 2026"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ017",
+      "category": "table_retrieval",
+      "query": "What amount was listed as the final balance in the original payment table?",
+      "answerable": true,
+      "expected_answer": "INR 31,00,000.",
+      "required_facts": [
+        "Final balance",
+        "31,00,000"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            2
+          ],
+          "anchors": [
+            "Final balance",
+            "31,00,000"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ018",
+      "category": "table_retrieval",
+      "query": "What is the revised final-balance due date shown in the amendment table?",
+      "answerable": true,
+      "expected_answer": "18 March 2026.",
+      "required_facts": [
+        "Final balance due date",
+        "18 March 2026"
+      ],
+      "evidence": [
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Final balance due date",
+            "18 March 2026"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ019",
+      "category": "table_retrieval",
+      "query": "What revised expected handover date appears in Amendment No. 1?",
+      "answerable": true,
+      "expected_answer": "21 March 2026.",
+      "required_facts": [
+        "Expected handover date",
+        "21 March 2026"
+      ],
+      "evidence": [
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Expected handover date",
+            "21 March 2026"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ020",
+      "category": "table_retrieval",
+      "query": "How much had the seller received in total by 20 February 2026, according to the initial receipt?",
+      "answerable": true,
+      "expected_answer": "INR 17,50,000.",
+      "required_facts": [
+        "Total received",
+        "17,50,000"
+      ],
+      "evidence": [
+        {
+          "document_key": "initial_payment_receipt",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Total received",
+            "17,50,000"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ021",
+      "category": "table_retrieval",
+      "query": "What outstanding sale balance did the initial receipt report?",
+      "answerable": true,
+      "expected_answer": "INR 31,00,000.",
+      "required_facts": [
+        "outstanding balance",
+        "31,00,000"
+      ],
+      "evidence": [
+        {
+          "document_key": "initial_payment_receipt",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "outstanding balance",
+            "31,00,000"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ022",
+      "category": "table_retrieval",
+      "query": "What final payment amount and date are recorded in the final receipt?",
+      "answerable": true,
+      "expected_answer": "INR 31,00,000 received on 19 March 2026.",
+      "required_facts": [
+        "Final balance payment",
+        "31,00,000",
+        "19 March 2026"
+      ],
+      "evidence": [
+        {
+          "document_key": "final_payment_receipt",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Final balance payment",
+            "31,00,000",
+            "19 March 2026"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ023",
+      "category": "cross_document",
+      "query": "Do the initial and final receipts together account for the full sale consideration? State the total received.",
+      "answerable": true,
+      "expected_answer": "Yes. The receipts account for INR 48,50,000 in total, matching the sale consideration.",
+      "required_facts": [
+        "17,50,000",
+        "31,00,000",
+        "48,50,000"
+      ],
+      "evidence": [
+        {
+          "document_key": "initial_payment_receipt",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Total received",
+            "17,50,000"
+          ],
+          "role": "supporting"
+        },
+        {
+          "document_key": "final_payment_receipt",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Final balance payment",
+            "31,00,000",
+            "Cumulative payments received",
+            "48,50,000"
+          ],
+          "role": "primary"
+        },
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            2
+          ],
+          "anchors": [
+            "total sale consideration",
+            "48,50,000"
+          ],
+          "role": "supporting"
+        }
+      ]
+    },
+    {
+      "id": "LQ024",
+      "category": "cross_document",
+      "query": "After the final receipt was issued, what sale balance remained outstanding?",
+      "answerable": true,
+      "expected_answer": "INR 0; the final receipt records that the sale balance was fully paid.",
+      "required_facts": [
+        "Outstanding sale balance",
+        "0"
+      ],
+      "evidence": [
+        {
+          "document_key": "final_payment_receipt",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Outstanding sale balance",
+            "0",
+            "outstanding sale balance is INR 0"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ025",
+      "category": "cross_document",
+      "query": "Was the final balance paid before or after the amended due date? Give both dates.",
+      "answerable": true,
+      "expected_answer": "It was paid after the amended due date: due 18 March 2026 and received 19 March 2026.",
+      "required_facts": [
+        "18 March 2026",
+        "19 March 2026",
+        "after"
+      ],
+      "evidence": [
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Final balance due date",
+            "18 March 2026"
+          ],
+          "role": "primary"
+        },
+        {
+          "document_key": "final_payment_receipt",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "19 March 2026",
+            "Final balance payment"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ026",
+      "category": "cross_document",
+      "query": "Which property reference links the amendment and the handover certificate?",
+      "answerable": true,
+      "expected_answer": "PROP-DEMO-042.",
+      "required_facts": [
+        "PROP-DEMO-042"
+      ],
+      "evidence": [
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            1,
+            2
+          ],
+          "anchors": [
+            "PROP-DEMO-042"
+          ],
+          "role": "supporting"
+        },
+        {
+          "document_key": "handover_certificate",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "PROP-DEMO-042"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ027",
+      "category": "cross_document",
+      "query": "Who issued the final receipt and to whom was it issued?",
+      "answerable": true,
+      "expected_answer": "Ms. Kavya Sharma (Seller) issued it to Mr. Arjun Mehta (Buyer).",
+      "required_facts": [
+        "Kavya Sharma",
+        "Arjun Mehta"
+      ],
+      "evidence": [
+        {
+          "document_key": "final_payment_receipt",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Kavya Sharma",
+            "Arjun Mehta",
+            "Seller",
+            "Buyer"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ028",
+      "category": "cross_document",
+      "query": "Compare the revised expected handover date with the actual handover date. What does the record show?",
+      "answerable": true,
+      "expected_answer": "The revised expected date was 21 March 2026; actual handover occurred on 22 March 2026, one day later.",
+      "required_facts": [
+        "21 March 2026",
+        "22 March 2026",
+        "one calendar day"
+      ],
+      "evidence": [
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Expected handover date",
+            "21 March 2026"
+          ],
+          "role": "primary"
+        },
+        {
+          "document_key": "handover_certificate",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Actual handover date",
+            "22 March 2026",
+            "one calendar day after"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ029",
+      "category": "cross_document",
+      "query": "What is the operative final-balance deadline after Amendment No. 1?",
+      "answerable": true,
+      "expected_answer": "18 March 2026.",
+      "required_facts": [
+        "18 March 2026",
+        "Amendment No. 1 prevails"
+      ],
+      "evidence": [
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Final balance due date",
+            "18 March 2026"
+          ],
+          "role": "primary"
+        },
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            2
+          ],
+          "anchors": [
+            "If an original term conflicts",
+            "this Amendment No. 1 prevails"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ030",
+      "category": "supersession_and_conflict",
+      "query": "The original agreement and its amendment show different final-payment deadlines. What were the original and revised dates, and which one applies?",
+      "answerable": true,
+      "expected_answer": "The original agreement stated 15 March 2026. Amendment No. 1 revised it to 18 March 2026, and the revised date applies because the amendment prevails over inconsistent original terms.",
+      "required_facts": [
+        "15 March 2026",
+        "18 March 2026",
+        "amendment prevails"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            2
+          ],
+          "anchors": [
+            "Final balance",
+            "15 March 2026"
+          ],
+          "role": "supporting"
+        },
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Final balance due date",
+            "18 March 2026"
+          ],
+          "role": "primary"
+        },
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            2
+          ],
+          "anchors": [
+            "If an original term conflicts",
+            "this Amendment No. 1 prevails"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ031",
+      "category": "supersession_and_conflict",
+      "query": "What were the original and amended expected handover dates?",
+      "answerable": true,
+      "expected_answer": "The original date was 20 March 2026; Amendment No. 1 revised it to 21 March 2026.",
+      "required_facts": [
+        "20 March 2026",
+        "21 March 2026"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            3
+          ],
+          "anchors": [
+            "original expected handover date",
+            "20 March 2026"
+          ],
+          "role": "supporting"
+        },
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Expected handover date",
+            "21 March 2026"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ032",
+      "category": "supersession_and_conflict",
+      "query": "Does Amendment No. 1 say what happens if its terms conflict with the original agreement?",
+      "answerable": true,
+      "expected_answer": "Yes. Amendment No. 1 states that it prevails if an original term conflicts with it.",
+      "required_facts": [
+        "if an original term conflicts",
+        "Amendment No. 1 prevails"
+      ],
+      "evidence": [
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            2
+          ],
+          "anchors": [
+            "If an original term conflicts",
+            "this Amendment No. 1 prevails"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ033",
+      "category": "supersession_and_conflict",
+      "query": "Did Amendment No. 1 change the late-payment charge rate?",
+      "answerable": true,
+      "expected_answer": "No. It says the original late-payment charge remains 0.05% per calendar day, subject to the 10-day cap.",
+      "required_facts": [
+        "remains unchanged",
+        "0.05%",
+        "10-day cap"
+      ],
+      "evidence": [
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            2
+          ],
+          "anchors": [
+            "remains unchanged",
+            "0.05%",
+            "10-day cap"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ034",
+      "category": "supersession_and_conflict",
+      "query": "If the original agreement's deadline differs from Amendment No. 1, which document controls under the written terms?",
+      "answerable": true,
+      "expected_answer": "Amendment No. 1 controls; it expressly prevails over conflicting original terms.",
+      "required_facts": [
+        "Amendment No. 1",
+        "prevails"
+      ],
+      "evidence": [
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            2
+          ],
+          "anchors": [
+            "this Amendment No. 1 prevails"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ035",
+      "category": "supersession_and_conflict",
+      "query": "Was the final balance received by the amended deadline? Explain using the due date and receipt date.",
+      "answerable": true,
+      "expected_answer": "No. It was due 18 March 2026 and was received on 19 March 2026, one day later.",
+      "required_facts": [
+        "18 March 2026",
+        "19 March 2026",
+        "one day"
+      ],
+      "evidence": [
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "18 March 2026"
+          ],
+          "role": "primary"
+        },
+        {
+          "document_key": "final_payment_receipt",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "19 March 2026"
+          ],
+          "role": "primary"
+        },
+        {
+          "document_key": "late_charge_waiver",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "one calendar day"
+          ],
+          "role": "supporting"
+        }
+      ]
+    },
+    {
+      "id": "LQ036",
+      "category": "chronology",
+      "query": "Put these recorded events in chronological order: agreement, amendment, final payment, handover, and late-charge waiver.",
+      "answerable": true,
+      "expected_answer": "Agreement: 10 January 2026; amendment: 10 March 2026; final payment: 19 March 2026; handover: 22 March 2026; waiver: 24 March 2026.",
+      "required_facts": [
+        "10 January 2026",
+        "10 March 2026",
+        "19 March 2026",
+        "22 March 2026",
+        "24 March 2026"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "10 January 2026"
+          ],
+          "role": "primary"
+        },
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            1,
+            2
+          ],
+          "anchors": [
+            "10 March 2026"
+          ],
+          "role": "primary"
+        },
+        {
+          "document_key": "final_payment_receipt",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "19 March 2026"
+          ],
+          "role": "primary"
+        },
+        {
+          "document_key": "handover_certificate",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "22 March 2026"
+          ],
+          "role": "primary"
+        },
+        {
+          "document_key": "late_charge_waiver",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "24 March 2026"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ037",
+      "category": "chronology",
+      "query": "On what date was Amendment No. 1 executed?",
+      "answerable": true,
+      "expected_answer": "10 March 2026.",
+      "required_facts": [
+        "10 March 2026"
+      ],
+      "evidence": [
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "executed on 10 March 2026",
+            "10 March 2026"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ038",
+      "category": "chronology",
+      "query": "On what date was the initial payment receipt issued?",
+      "answerable": true,
+      "expected_answer": "20 February 2026.",
+      "required_facts": [
+        "20 February 2026"
+      ],
+      "evidence": [
+        {
+          "document_key": "initial_payment_receipt",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "issued on 20 February 2026",
+            "20 February 2026"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ039",
+      "category": "chronology",
+      "query": "When did the seller issue the written late-charge waiver?",
+      "answerable": true,
+      "expected_answer": "24 March 2026.",
+      "required_facts": [
+        "24 March 2026"
+      ],
+      "evidence": [
+        {
+          "document_key": "late_charge_waiver",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Dated 24 March 2026",
+            "Waiver date"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ040",
+      "category": "chronology",
+      "query": "How many calendar days after the revised expected handover date did the actual handover occur?",
+      "answerable": true,
+      "expected_answer": "One calendar day later: expected 21 March 2026 and actual 22 March 2026.",
+      "required_facts": [
+        "21 March 2026",
+        "22 March 2026",
+        "one calendar day"
+      ],
+      "evidence": [
+        {
+          "document_key": "amendment_no_1",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "21 March 2026"
+          ],
+          "role": "primary"
+        },
+        {
+          "document_key": "handover_certificate",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "22 March 2026",
+            "one calendar day after"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ041",
+      "category": "numerical_reasoning",
+      "query": "Add the amounts in the initial and final receipts. What total amount had the seller received?",
+      "answerable": true,
+      "expected_answer": "INR 48,50,000 (INR 17,50,000 + INR 31,00,000).",
+      "required_facts": [
+        "17,50,000",
+        "31,00,000",
+        "48,50,000"
+      ],
+      "evidence": [
+        {
+          "document_key": "initial_payment_receipt",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "17,50,000"
+          ],
+          "role": "primary"
+        },
+        {
+          "document_key": "final_payment_receipt",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "31,00,000",
+            "48,50,000"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ042",
+      "category": "numerical_reasoning",
+      "query": "Calculate the remaining sale balance after the final payment was received, using the receipts.",
+      "answerable": true,
+      "expected_answer": "INR 0; the initial balance of INR 31,00,000 was paid in full by the final receipt.",
+      "required_facts": [
+        "31,00,000",
+        "0"
+      ],
+      "evidence": [
+        {
+          "document_key": "initial_payment_receipt",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "outstanding balance",
+            "31,00,000"
+          ],
+          "role": "supporting"
+        },
+        {
+          "document_key": "final_payment_receipt",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Outstanding sale balance",
+            "0"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ043",
+      "category": "numerical_reasoning",
+      "query": "Using the contract rate, calculate one day's late charge on INR 31,00,000 at 0.05% per day.",
+      "answerable": true,
+      "expected_answer": "INR 1,550 (INR 31,00,000 multiplied by 0.0005).",
+      "required_facts": [
+        "31,00,000",
+        "0.05%",
+        "1,550"
+      ],
+      "evidence": [
+        {
+          "document_key": "sale_agreement",
+          "pages": [
+            3
+          ],
+          "anchors": [
+            "0.05%",
+            "each calendar day"
+          ],
+          "role": "supporting"
+        },
+        {
+          "document_key": "late_charge_waiver",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "INR 31,00,000",
+            "0.05%",
+            "INR 1,550"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ044",
+      "category": "numerical_reasoning",
+      "query": "What amount of late-payment charge did the seller waive in writing?",
+      "answerable": true,
+      "expected_answer": "INR 1,550.",
+      "required_facts": [
+        "Amount waived",
+        "INR 1,550"
+      ],
+      "evidence": [
+        {
+          "document_key": "late_charge_waiver",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "Amount waived",
+            "INR 1,550"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ045",
+      "category": "numerical_reasoning",
+      "query": "After applying the written waiver, how much late-payment charge remains payable?",
+      "answerable": true,
+      "expected_answer": "INR 0.",
+      "required_facts": [
+        "late payment charge payable is INR 0"
+      ],
+      "evidence": [
+        {
+          "document_key": "late_charge_waiver",
+          "pages": [
+            1
+          ],
+          "anchors": [
+            "late payment charge payable is INR 0",
+            "full calculated late payment charge"
+          ],
+          "role": "primary"
+        }
+      ]
+    },
+    {
+      "id": "LQ046",
+      "category": "insufficient_evidence",
+      "query": "What is Ms. Kavya Sharma's PAN number?",
+      "answerable": false,
+      "expected_answer": null,
+      "required_facts": [],
+      "expected_abstention": "The synthetic documents do not state the seller's PAN number.",
+      "evidence": []
+    },
+    {
+      "id": "LQ047",
+      "category": "insufficient_evidence",
+      "query": "What bank account number received the buyer's payments?",
+      "answerable": false,
+      "expected_answer": null,
+      "required_facts": [],
+      "expected_abstention": "No receiving bank account number is present in the synthetic documents.",
+      "evidence": []
+    },
+    {
+      "id": "LQ048",
+      "category": "insufficient_evidence",
+      "query": "What is the carpet area of the property in square feet?",
+      "answerable": false,
+      "expected_answer": null,
+      "required_facts": [],
+      "expected_abstention": "The synthetic documents do not state the property's carpet area.",
+      "evidence": []
+    },
+    {
+      "id": "LQ049",
+      "category": "insufficient_evidence",
+      "query": "What is the full name of the witness who attended the agreement signing?",
+      "answerable": false,
+      "expected_answer": null,
+      "required_facts": [],
+      "expected_abstention": "No witness is named in the synthetic documents.",
+      "evidence": []
+    },
+    {
+      "id": "LQ050",
+      "category": "insufficient_evidence",
+      "query": "What court case number has been assigned to this sale matter?",
+      "answerable": false,
+      "expected_answer": null,
+      "required_facts": [],
+      "expected_abstention": "The corpus contains no court case number. Do not substitute the agreement reference or property reference.",
+      "evidence": []
+    }
+  ]
+}

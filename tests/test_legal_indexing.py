@@ -1,0 +1,264 @@
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+SRC = Path(__file__).resolve().parents[1] / "src"
+sys.path.insert(0, str(SRC))
+
+from evidencepilot.legal_indexing import LegalDocumentIndexingService, LegalIndexingError
+
+
+class FakeQualityService:
+    def __init__(self, root: Path, workspace_id: str = "matter_1"):
+        self.workspace_id = workspace_id
+        self.review_service = FakeReviewService(root, workspace_id)
+        self.overrides = [{
+            "event_id": "override-4", "chunk_id": "flagged_quarantine",
+            "decision": "quarantine", "notes": "This fragment is not useful.",
+            "reviewer": "reviewer_1", "decided_at_utc": "2026-12-17T00:00:00Z",
+        }]
+        self.items = [
+            make_item("clean", "auto_cleared", True),
+            make_item("flagged_searchable", "flagged", True),
+            make_item("policy_quarantine", "quarantined", False),
+            make_item("flagged_quarantine", "flagged", False, self.overrides[0]),
+        ]
+        self.manifest = {
+            "quality_run_id": "quality_001", "workspace_id": workspace_id,
+            "document_id": "doc_001", "source_sha256": "a" * 64,
+            "preparation_run_id": "prep_001", "policy_id": "evidencepilot_legal_chunk_quality",
+            "policy_version": "1.0.0", "status": "completed",
+            "chunk_count": len(self.items),
+        }
+
+    def get_assessment_bundle(self, quality_run_id: str):
+        if quality_run_id != self.manifest["quality_run_id"]:
+            raise KeyError(quality_run_id)
+        return {
+            "manifest": self.manifest,
+            "items": self.items,
+            "overrides": list(self.overrides),
+            "counts": {"auto_cleared": 1, "flagged": 2, "quarantined": 1},
+        }
+
+
+def make_item(chunk_id: str, status: str, eligible: bool, override=None):
+    reasons = ([{"code": "no_readable_content", "message": "No readable content."}]
+               if status == "quarantined" else [])
+    flags = ([{"code": "short_chunk", "message": "Short chunk."}]
+             if status == "flagged" else [])
+    return {
+        "chunk": {
+            "chunk_id": chunk_id, "text": f"Content for {chunk_id}",
+            "document_id": "doc_001", "source_sha256": "a" * 64,
+        },
+        "assessment": {
+            "chunk_id": chunk_id, "quality_run_id": "quality_001",
+            "status": status, "flags": flags, "quarantine_reasons": reasons,
+            "search_warning": "Quality warning: short chunk." if flags else None,
+            "indexing_eligible_by_default": status != "quarantined",
+        },
+        "human_override": override,
+        "effective_indexing_eligible": eligible,
+        "source_page_excerpt": f"Original source excerpt for {chunk_id}",
+    }
+
+
+class FakeReviewService:
+    def __init__(self, root: Path, workspace_id: str):
+        self.workspace_id = workspace_id
+        self.root = root
+        self.workspace_root = root / "data" / "workspaces" / workspace_id
+        self.reviews_root = self.workspace_root / "reviews"
+        self.reviews_root.mkdir(parents=True, exist_ok=True)
+        self.items = [
+            {"chunk": {"chunk_id": chunk_id}, "current_decision": "pending", "current_review": None}
+            for chunk_id in ("clean", "flagged_searchable", "policy_quarantine", "flagged_quarantine")
+        ]
+        self.events = []
+        self.snapshots = []
+        self.finalize_calls = []
+
+    def get_review_bundle(self, preparation_run_id: str):
+        return {
+            "preparation": {"preparation_run_id": preparation_run_id,
+                            "document_id": "doc_001", "source_sha256": "a" * 64},
+            "document": {"document_id": "doc_001", "source_sha256": "a" * 64},
+            "items": self.items,
+            "preparation_quarantined": [],
+        }
+
+    def list_snapshots(self, preparation_run_id: str):
+        return list(self.snapshots)
+
+    def record_decision(self, preparation_run_id, chunk_id, decision, *, reason_code=None,
+                        notes="", reviewer="local_user"):
+        item = next(row for row in self.items if row["chunk"]["chunk_id"] == chunk_id)
+        event = {
+            "chunk_id": chunk_id, "decision": decision, "reason_code": reason_code,
+            "notes": notes, "reviewer": reviewer, "decision_id": f"decision-{len(self.events)+1}",
+            "decided_at_utc": "2026-12-17T00:00:01Z",
+        }
+        item["current_decision"] = decision
+        item["current_review"] = event
+        self.events.append(event)
+        return self.get_review_bundle(preparation_run_id)
+
+    def record_decisions_bulk(self, preparation_run_id, decisions, *, reviewer="local_user"):
+        for row in decisions:
+            self.record_decision(
+                preparation_run_id, row["chunk_id"], row["decision"],
+                reason_code=row.get("reason_code"), notes=row.get("notes", ""),
+                reviewer=reviewer,
+            )
+        return self.get_review_bundle(preparation_run_id)
+
+    def finalize_review(self, preparation_run_id, *, review_mode, policy_id,
+                        decision_metadata_by_chunk_id):
+        self.finalize_calls.append({
+            "review_mode": review_mode, "policy_id": policy_id,
+            "metadata": decision_metadata_by_chunk_id,
+        })
+        review_id = f"review_{len(self.finalize_calls)}"
+        output = self.reviews_root / "doc_001" / review_id
+        output.mkdir(parents=True)
+        (output / "review_manifest.json").write_text(json.dumps({
+            "workspace_id": self.workspace_id,
+            "automatic_review_policy_id": policy_id,
+        }), encoding="utf-8")
+        self.snapshots.insert(0, {
+            "review_run_id": review_id, "status": "completed",
+            "output_relpath": output.relative_to(self.root).as_posix(),
+        })
+        return {"review_run_id": review_id, "output_relpath": str(output)}
+
+
+class FakeIndexer:
+    class Registry:
+        def _get_document(self, document_id):
+            return {"document_id": document_id, "status": "validated"}
+
+        def update_status(self, document_id, status, *, details=None):
+            return {"document_id": document_id, "status": status, "details": details}
+
+    def __init__(self, root: Path):
+        self.calls = []
+        self.indexes_root = root / "data" / "workspaces" / "matter_1" / "indexes"
+        self.registry = self.Registry()
+
+    def index_document(self, document_id, *, review_run_id, apply, batch_size):
+        self.calls.append((document_id, review_run_id, apply, batch_size))
+        return {"status": "dry_run" if not apply else "indexed", "approved_chunk_count": 2}
+
+    def list_index_runs(self, document_id=None):
+        return []
+
+
+class LegalIndexingTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.quality = FakeQualityService(self.root)
+        self.indexer = FakeIndexer(self.root)
+        self.service = LegalDocumentIndexingService(
+            self.root, "matter_1", quality_service=self.quality,
+            review_service=self.quality.review_service, indexer=self.indexer,
+        )
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_bridge_approves_auto_and_flagged_chunks_but_quarantines_excluded_chunks(self):
+        result = self.service.prepare_review_snapshot("doc_001", "quality_001")
+        decisions = {event["chunk_id"]: event for event in self.quality.review_service.events}
+        self.assertEqual(result["eligible_chunk_count"], 2)
+        self.assertEqual(result["quarantined_chunk_count"], 2)
+        self.assertEqual(decisions["clean"]["decision"], "approved")
+        self.assertEqual(decisions["flagged_searchable"]["decision"], "approved")
+        self.assertEqual(decisions["policy_quarantine"]["decision"], "quarantined")
+        self.assertEqual(decisions["flagged_quarantine"]["decision"], "quarantined")
+        self.assertEqual(decisions["flagged_quarantine"]["reason_code"], "other")
+        self.assertEqual(self.quality.review_service.finalize_calls[0]["review_mode"], "automatic")
+        self.assertEqual(
+            self.quality.review_service.finalize_calls[0]["metadata"]["flagged_searchable"]["quality_assessment"]["status"],
+            "flagged",
+        )
+
+    def test_same_quality_state_reuses_automatic_review_snapshot(self):
+        first = self.service.prepare_review_snapshot("doc_001", "quality_001")
+        second = self.service.prepare_review_snapshot("doc_001", "quality_001")
+        self.assertEqual(first["review_run_id"], second["review_run_id"])
+        self.assertFalse(first["reused"])
+        self.assertTrue(second["reused"])
+        self.assertEqual(len(self.quality.review_service.finalize_calls), 1)
+
+    def test_new_human_override_state_creates_new_snapshot(self):
+        first = self.service.prepare_review_snapshot("doc_001", "quality_001")
+        self.quality.overrides.append({
+            "event_id": "override-5", "chunk_id": "flagged_quarantine",
+            "decision": "keep_searchable", "notes": "Keep after inspection.",
+            "reviewer": "reviewer_1", "decided_at_utc": "2026-12-17T00:01:00Z",
+        })
+        target = next(item for item in self.quality.items if item["chunk"]["chunk_id"] == "flagged_quarantine")
+        target["human_override"] = self.quality.overrides[-1]
+        target["effective_indexing_eligible"] = True
+        second = self.service.prepare_review_snapshot("doc_001", "quality_001")
+        self.assertNotEqual(first["review_run_id"], second["review_run_id"])
+        self.assertEqual(second["eligible_chunk_count"], 3)
+
+    def test_index_document_delegates_to_existing_indexer(self):
+        result = self.service.index_document("doc_001", "quality_001", apply=False, batch_size=8)
+        self.assertEqual(result["status"], "dry_run")
+        self.assertEqual(self.indexer.calls[0][0], "doc_001")
+        self.assertEqual(self.indexer.calls[0][2:], (False, 8))
+
+    def test_unindexed_document_reports_not_indexed(self):
+        status = self.service.get_indexing_status("doc_001", "quality_001")
+        self.assertEqual(status["state"], "not_indexed")
+
+    def test_zero_eligible_chunks_create_auditable_exclusion_marker(self):
+        for item in self.quality.items:
+            item["effective_indexing_eligible"] = False
+        result = self.service.index_document("doc_001", "quality_001", apply=True)
+        self.assertEqual(result["status"], "PASS_EXCLUDED_ZERO_ELIGIBLE_CHUNKS")
+        marker = self.indexer.indexes_root / "doc_001" / "index_exclusion.json"
+        self.assertTrue(marker.is_file())
+        stored = json.loads(marker.read_text(encoding="utf-8"))
+        self.assertEqual(stored["workspace_id"], "matter_1")
+        self.assertEqual(stored["quality_run_id"], "quality_001")
+        self.assertEqual(result["stale_points_removed"], 0)
+
+    def test_new_human_override_invalidates_zero_eligible_exclusion_state(self):
+        for item in self.quality.items:
+            item["effective_indexing_eligible"] = False
+        self.service.index_document("doc_001", "quality_001", apply=True)
+        marker = self.indexer.indexes_root / "doc_001" / "index_exclusion.json"
+        stored = json.loads(marker.read_text(encoding="utf-8"))
+
+        self.quality.overrides.append({
+            "event_id": "override-6", "chunk_id": "flagged_quarantine",
+            "decision": "keep_searchable", "notes": "Retain after checking source context.",
+            "reviewer": "reviewer_1", "decided_at_utc": "2026-12-17T00:02:00Z",
+        })
+        target = next(item for item in self.quality.items if item["chunk"]["chunk_id"] == "flagged_quarantine")
+        target["human_override"] = self.quality.overrides[-1]
+        target["effective_indexing_eligible"] = True
+        status = self.service.get_indexing_status("doc_001", "quality_001")
+        self.assertNotEqual(stored["automatic_review_policy_id"], self.service._policy_id(
+            self.quality.manifest, self.quality.overrides
+        ))
+        self.assertEqual(status["state"], "not_indexed")
+
+    def test_rejects_quality_assessment_from_another_workspace(self):
+        self.quality.manifest["workspace_id"] = "another_matter"
+        with self.assertRaises(LegalIndexingError):
+            self.service.prepare_review_snapshot("doc_001", "quality_001")
+
+
+if __name__ == "__main__":
+    unittest.main()

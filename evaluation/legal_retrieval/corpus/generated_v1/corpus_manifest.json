@@ -1,0 +1,76 @@
+{
+  "schema_version": "1.0",
+  "corpus_id": "evidencepilot_legal_synthetic_v1",
+  "generator_version": "1.0.0",
+  "generated_at_utc": "2026-12-18T07:01:54.685708+00:00",
+  "generator_runtime": {
+    "pymupdf": "1.26.7"
+  },
+  "purpose": "Isolated EvidencePilot legal retrieval and answer-generation evaluation",
+  "synthetic_only": true,
+  "not_for_legal_use": true,
+  "document_count": 6,
+  "total_page_count": 10,
+  "documents": [
+    {
+      "document_key": "sale_agreement",
+      "filename": "01_sale_and_purchase_agreement.pdf",
+      "title": "Sale and Purchase Agreement",
+      "description": "Original agreement for the fictional sale of property PROP-DEMO-042.",
+      "page_count": 4,
+      "sha256": "4999e544620f096e625599fc5e5edf1fcc4d548e7d325e412da6d6c51ff3bacf",
+      "byte_size": 18254,
+      "synthetic": true
+    },
+    {
+      "document_key": "amendment_no_1",
+      "filename": "02_amendment_no_1.pdf",
+      "title": "Amendment No. 1 to Sale and Purchase Agreement",
+      "description": "Amendment changing the final payment deadline and expected handover date.",
+      "page_count": 2,
+      "sha256": "39f2114e4cf6fd950f0c47d1ab8c05fde517f71229f94866cf26504227c67922",
+      "byte_size": 11779,
+      "synthetic": true
+    },
+    {
+      "document_key": "initial_payment_receipt",
+      "filename": "03_initial_payment_receipt.pdf",
+      "title": "Initial Payment Receipt and Account Summary",
+      "description": "Receipt confirming the first two instalments and the outstanding balance as at 20 February 2026.",
+      "page_count": 1,
+      "sha256": "56ee848df3aa76784a293bca4c8ab342fa298117ae1b34efe72d3511ebf340a3",
+      "byte_size": 9696,
+      "synthetic": true
+    },
+    {
+      "document_key": "final_payment_receipt",
+      "filename": "04_final_payment_receipt.pdf",
+      "title": "Final Balance Payment Receipt",
+      "description": "Receipt confirming payment of the final INR 31,00,000 on 19 March 2026.",
+      "page_count": 1,
+      "sha256": "117de62ed0ca4b1c91535cf81161f444c37d0e6f5f8b0a8f563200e64b119d63",
+      "byte_size": 9699,
+      "synthetic": true
+    },
+    {
+      "document_key": "late_charge_waiver",
+      "filename": "05_late_charge_waiver_letter.pdf",
+      "title": "Written Waiver of Late Payment Charge",
+      "description": "Seller's written waiver of the calculated one-day late payment charge.",
+      "page_count": 1,
+      "sha256": "420e99876a0ab14181c3cfd147be1197c9cba0556e166d7068dd2a848b9a49c2",
+      "byte_size": 10223,
+      "synthetic": true
+    },
+    {
+      "document_key": "handover_certificate",
+      "filename": "06_property_handover_certificate.pdf",
+      "title": "Property Handover Certificate",
+      "description": "Certificate recording actual handover on 22 March 2026, one day after the revised expected date.",
+      "page_count": 1,
+      "sha256": "0937fa2b63cf1f400d742f8325207dc3bfe8fa31ee793c367ef1bdfa16e95f53",
+      "byte_size": 9433,
+      "synthetic": true
+    }
+  ]
+}
