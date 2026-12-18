@@ -1,4 +1,6 @@
 .env
+.env.*
+!.env.example
 .venv/
 .venv-*/
 __pycache__/
@@ -12,9 +14,6 @@ __pycache__/
 
 .streamlit/secrets.toml
 
-data/legal/
-data/workspaces/
-data/qdrant_evidencepilot_legal/
-data/qdrant_evidencepilot_legal_eval_v1/
+data/
 
 evaluation/legal_retrieval/results/
