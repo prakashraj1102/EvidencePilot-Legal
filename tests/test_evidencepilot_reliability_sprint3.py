@@ -1,5 +1,10 @@
-from evidencepilot.legal_answer_generation import (_build_explicit_outstanding_balance_answer,
-    _build_explicit_unchanged_charge_answer, _is_chronology_query, _reliability_retry_reasons)
+from evidencepilot.legal_answer_generation import (
+    _build_explicit_outstanding_balance_answer,
+    _build_explicit_unchanged_charge_answer,
+    _build_explicit_deadline_comparison_answer,
+    _is_chronology_query,
+    _reliability_retry_reasons,
+)
 from evidencepilot.legal_retrieval import _chronology_subqueries
 
 
@@ -21,6 +26,95 @@ def test_amendment_precedence_omission_triggers_retry():
     answer = {"claims": [{"text": "Original deadline: 15 March 2026. Revised deadline: 18 March 2026.", "source_ids": ["S1"]}], "insufficient_evidence": False, "insufficiency_reason": ""}
     sources = [_source("S1", "If an original term conflicts with this Amendment No. 1, this Amendment No. 1 prevails. Original term: 15 March 2026. Revised term: 18 March 2026.")]
     assert any("priority" in reason for reason in _reliability_retry_reasons("What were the original and revised dates, and which one applies?", answer, sources))
+
+
+def test_deadline_fallback_selects_amended_date_and_cites_both_fields():
+    query = (
+        "Was the final balance received by the amended deadline? "
+        "Explain using the due date and receipt date."
+    )
+    sources = [
+        {
+            "source_id": "S1",
+            "document_title": "Amendment No. 1 to Sale Agreement",
+            "section_title": "1. Revised Dates",
+            "text": (
+                "Original final balance due date was 15 March 2026. "
+                "Amended final balance due date was 18 March 2026."
+            ),
+        },
+        {
+            "source_id": "S2",
+            "document_title": "Final Balance Payment Receipt",
+            "source_filename": "04_final_payment_receipt.pdf",
+            "text": (
+                "Payment component: Final balance\n"
+                "Date received: 19 March 2026"
+            ),
+        },
+    ]
+
+    answer = _build_explicit_deadline_comparison_answer(
+        query, sources, {"S1", "S2"}
+    )
+
+    assert answer is not None
+    claim = answer["claims"][0]
+    assert "18 March 2026" in claim["text"]
+    assert "19 March 2026" in claim["text"]
+    assert "one day" in claim["text"]
+    assert claim["source_ids"] == ["S1", "S2"]
+    assert _reliability_retry_reasons(query, answer, sources) == []
+
+
+def test_deadline_fallback_rejects_conflicting_amended_due_dates():
+    query = "Was the final balance received by the amended deadline?"
+    sources = [
+        {
+            "source_id": "S1",
+            "document_title": "Amendment No. 1",
+            "text": "Amended final balance due date was 18 March 2026.",
+        },
+        {
+            "source_id": "S2",
+            "document_title": "Amendment No. 2",
+            "text": "Amended final balance due date was 20 March 2026.",
+        },
+        {
+            "source_id": "S3",
+            "document_title": "Final Balance Payment Receipt",
+            "text": "Date received: 19 March 2026.",
+        },
+    ]
+
+    assert _build_explicit_deadline_comparison_answer(
+        query, sources, {"S1", "S2", "S3"}
+    ) is None
+
+
+def test_deadline_fallback_rejects_conflicting_receipt_dates():
+    query = "Was the final balance received by the amended deadline?"
+    sources = [
+        {
+            "source_id": "S1",
+            "document_title": "Amendment No. 1",
+            "text": "Amended final balance due date was 18 March 2026.",
+        },
+        {
+            "source_id": "S2",
+            "document_title": "Final Balance Payment Receipt",
+            "text": "Date received: 19 March 2026.",
+        },
+        {
+            "source_id": "S3",
+            "document_title": "Final Balance Payment Receipt",
+            "text": "Date received: 20 March 2026.",
+        },
+    ]
+
+    assert _build_explicit_deadline_comparison_answer(
+        query, sources, {"S1", "S2", "S3"}
+    ) is None
 
 
 def test_deadline_answer_that_reverses_dates_triggers_retry():

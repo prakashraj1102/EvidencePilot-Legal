@@ -559,6 +559,143 @@ def _build_explicit_unchanged_charge_answer(
     return validate_model_output(raw, allowed_ids)
 
 
+
+def _build_explicit_deadline_comparison_answer(
+    query: str,
+    sources: list[dict[str, Any]],
+    allowed_ids: set[str],
+) -> dict[str, Any] | None:
+    """Compare an explicitly amended due date with the corresponding receipt date."""
+    query_lower = (query or "").casefold()
+    asks_deadline = (
+        "deadline" in query_lower
+        and any(word in query_lower for word in ("received", "payment", "paid"))
+    )
+    if not asks_deadline:
+        return None
+
+    asks_amended = bool(re.search(r"\b(?:amended|revised)\b", query_lower))
+    asks_final_balance = bool(re.search(r"\bfinal\s+balance\b", query_lower))
+
+    date_pattern = _RELIABILITY_DATE_RE.pattern[2:-2]
+    due_pattern = re.compile(
+        r"\b(?P<label>(?:(?:amended|revised|original)\s+)?"
+        r"(?:final\s+balance\s+)?(?:due date|deadline))"
+        r"\s*(?:was|is|:)?\s*(?P<date>" + date_pattern + r")",
+        re.IGNORECASE,
+    )
+    received_pattern = re.compile(
+        r"\b(?:received on|date\s+received\s*:)\s*"
+        r"(?P<date>" + date_pattern + r")",
+        re.IGNORECASE,
+    )
+
+    due_records: dict[str, dict[str, Any]] = {}
+    received_records: dict[str, dict[str, Any]] = {}
+
+    def add_record(
+        records: dict[str, dict[str, Any]],
+        value: str,
+        source_id: str,
+    ) -> None:
+        parsed = _date_value(value)
+        if parsed is None:
+            return
+
+        key = parsed.isoformat()
+        record = records.setdefault(
+            key, {"display": value, "source_ids": []}
+        )
+        if source_id not in record["source_ids"]:
+            record["source_ids"].append(source_id)
+
+    for source in sources:
+        source_id = str(source.get("source_id") or "")
+        if source_id not in allowed_ids:
+            continue
+
+        text = str(source.get("text") or "")
+        metadata = " ".join(
+            str(source.get(field) or "")
+            for field in ("document_title", "source_filename", "section_title")
+        )
+        source_context = (metadata + " " + text).casefold()
+
+        for match in due_pattern.finditer(text):
+            label = match.group("label").casefold()
+            is_original = bool(re.search(r"\boriginal\b", label))
+            explicitly_amended = bool(
+                re.search(r"\b(?:amended|revised)\b", label)
+            )
+            amendment_source = bool(
+                re.search(r"\b(?:amendment|amended|revised)\b", metadata, re.I)
+            )
+
+            if asks_amended:
+                if is_original or not (explicitly_amended or amendment_source):
+                    continue
+
+            add_record(due_records, match.group("date"), source_id)
+
+        if asks_final_balance and not re.search(
+            r"\bfinal\s+balance\b", source_context
+        ):
+            continue
+
+        for match in received_pattern.finditer(text):
+            add_record(received_records, match.group("date"), source_id)
+
+    # Never select arbitrarily when dates are missing or conflicting.
+    if len(due_records) != 1 or len(received_records) != 1:
+        return None
+
+    due_record = next(iter(due_records.values()))
+    received_record = next(iter(received_records.values()))
+
+    due_date = _date_value(due_record["display"])
+    received_date = _date_value(received_record["display"])
+    if due_date is None or received_date is None:
+        return None
+
+    difference = (received_date - due_date).days
+
+    if difference > 0:
+        duration = "one day" if difference == 1 else f"{difference} days"
+        conclusion = (
+            f"No. The final balance was due {due_record['display']} and "
+            f"received on {received_record['display']}, {duration} later."
+        )
+    elif difference == 0:
+        conclusion = (
+            f"Yes. The final balance was due {due_record['display']} and "
+            f"received on {received_record['display']}, on the deadline."
+        )
+    else:
+        early_days = abs(difference)
+        duration = "one day" if early_days == 1 else f"{early_days} days"
+        conclusion = (
+            f"Yes. The final balance was due {due_record['display']} and "
+            f"received on {received_record['display']}, "
+            f"{duration} before the deadline."
+        )
+
+    source_ids = list(dict.fromkeys(
+        due_record["source_ids"] + received_record["source_ids"]
+    ))
+    source_ids.sort(key=lambda value: int(value[1:]))
+
+    raw = json.dumps({
+        "claims": [{
+            "text": conclusion,
+            "source_ids": source_ids,
+        }],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    })
+
+    return validate_model_output(raw, allowed_ids)
+
+
 def _is_chronology_query(query: str) -> bool:
     value = (query or "").lower()
     return bool(
@@ -618,34 +755,68 @@ def _reliability_retry_reasons(
             "State the original date, revised date, and that Amendment No. 1 prevails."
         )
 
-    # Deadline questions must compare the actual due date and receipt date.
+    # Deadline questions must compare the correct due-date version with
+    # the actual receipt date. Prefer the explicitly amended/revised date
+    # when the question asks about an amended deadline.
     asks_deadline_comparison = (
         "deadline" in query_lower
         and any(word in query_lower for word in ("received", "payment", "paid"))
     )
     if asks_deadline_comparison:
-        due_matches = re.findall(
-            r"\b(?:due date|deadline)\s*(?:was|is|:)?\s*(" + _RELIABILITY_DATE_RE.pattern[2:-2] + r")",
-            source_text,
+        date_pattern = _RELIABILITY_DATE_RE.pattern[2:-2]
+        due_pattern = re.compile(
+            r"\b(?P<label>(?:(?:amended|revised|original)\s+)?"
+            r"(?:final\s+balance\s+)?(?:due date|deadline))"
+            r"\s*(?:was|is|:)?\s*(?P<date>" + date_pattern + r")",
             re.IGNORECASE,
         )
+        due_records = [
+            (match.group("label"), match.group("date"))
+            for match in due_pattern.finditer(source_text)
+            if _date_value(match.group("date"))
+        ]
+
+        asks_amended_deadline = bool(
+            re.search(r"\b(?:amended|revised)\b", query_lower)
+        )
+        if asks_amended_deadline:
+            amended_dates = {
+                _date_value(value): value
+                for label, value in due_records
+                if re.search(r"\b(?:amended|revised)\b", label, re.IGNORECASE)
+            }
+            due = next(iter(amended_dates.values())) if len(amended_dates) == 1 else None
+            if len(amended_dates) > 1:
+                reasons.append(
+                    "The supplied evidence contains conflicting amended due dates. "
+                    "Do not select one arbitrarily."
+                )
+        else:
+            due = next((value for _, value in due_records), None)
+
         received_matches = re.findall(
-            r"\b(?:received on|date\s+received\s*:)\s*(" + _RELIABILITY_DATE_RE.pattern[2:-2] + r")",
+            r"\b(?:received on|date\s+received\s*:)\s*(" + date_pattern + r")",
             source_text,
             re.IGNORECASE,
         )
-        due = next((item for item in due_matches if _date_value(item)), None)
-        received = next((item for item in received_matches if _date_value(item)), None)
+        received = next(
+            (item for item in received_matches if _date_value(item)), None
+        )
+
         if due and received:
             due_date = _date_value(due)
             received_date = _date_value(received)
-            both_dates_present = due.lower() in claim_lower and received.lower() in claim_lower
+            both_dates_present = (
+                due.lower() in claim_lower and received.lower() in claim_lower
+            )
             if received_date > due_date:
                 on_time_claim = bool(re.search(
                     r"\b(?:received|paid|payment)\b.{0,45}\b(?:by|before|on time)\b|\bmet the deadline\b|\bwithin the deadline\b",
                     claim_lower,
                 ))
-                after_claim = bool(re.search(r"\b(?:after|later|delay|late|not by)\b", claim_lower))
+                after_claim = bool(re.search(
+                    r"\b(?:after|later|delay|late|not by)\b", claim_lower
+                ))
                 if on_time_claim or not both_dates_present or not after_claim:
                     reasons.append(
                         f"The evidence records a due date of {due} and receipt on {received}. "
@@ -1405,6 +1576,10 @@ class LocalLegalAnswerGenerator:
                 )
                 if fallback_answer is None:
                     fallback_answer = _build_explicit_unchanged_charge_answer(
+                        query, sources, allowed_ids
+                    )
+                if fallback_answer is None:
+                    fallback_answer = _build_explicit_deadline_comparison_answer(
                         query, sources, allowed_ids
                     )
 

@@ -375,6 +375,61 @@ def test_unchanged_charge_fallback_is_used_after_unresolved_retry(
     assert len(client.interactions.calls) == 2
 
 
+def test_deadline_fallback_is_used_after_unresolved_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wrong_answer = answer_json(
+        "The final balance was received by the amended deadline."
+    )
+    generator, client = make_generator([
+        fake_interaction(wrong_answer),
+        fake_interaction(wrong_answer),
+    ])
+
+    sources = [
+        {
+            "source_id": "S1",
+            "document_title": "Amendment No. 1 to Sale and Purchase Agreement",
+            "section_title": "1. Revised Dates",
+            "text": "Amended final balance due date was 18 March 2026.",
+        },
+        {
+            "source_id": "S2",
+            "document_title": "Final Balance Payment Receipt",
+            "source_filename": "04_final_payment_receipt.pdf",
+            "text": (
+                "Payment component: Final balance\n"
+                "Date received: 19 March 2026."
+            ),
+        },
+    ]
+    monkeypatch.setattr(
+        gemini_module,
+        "build_evidence_context",
+        lambda query, candidates, workspace_id, max_sources: (sources, {}),
+    )
+
+    result = generator.generate(
+        "Was the final balance received by the amended deadline? "
+        "Explain using the due date and receipt date.",
+        [make_candidate()],
+        WORKSPACE_ID,
+    )
+
+    claim = result["claims"][0]
+    assert "18 March 2026" in claim["text"]
+    assert "19 March 2026" in claim["text"]
+    assert "one day" in claim["text"]
+    assert claim["source_ids"] == ["S1", "S2"]
+    assert result["insufficient_evidence"] is False
+    assert result["external_api_used"] is True
+    assert any(
+        "deterministic answer" in warning.lower()
+        for warning in result["response_warnings"]
+    )
+    assert len(client.interactions.calls) == 2
+
+
 def test_partial_abstention_is_cleaned_by_shared_validator() -> None:
     abstention = json.dumps(
         {

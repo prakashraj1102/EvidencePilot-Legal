@@ -372,3 +372,49 @@ def test_local_generator_uses_explicit_unchanged_charge_fallback():
         for warning in result["response_warnings"]
     )
     assert len(opener.requests) == 3
+
+
+def test_local_generator_uses_explicit_deadline_fallback():
+    wrong_answer = _ollama_claim_response(
+        "The final balance was received by the amended deadline."
+    )
+    opener = SequencedFakeOpener([wrong_answer, wrong_answer])
+    generator = LocalLegalAnswerGenerator(opener=opener)
+
+    candidates = [
+        candidate(
+            "amended-deadline",
+            document_title="Amendment No. 1 to Sale and Purchase Agreement",
+            source_filename="02_amendment_no_1.pdf",
+            text=(
+                "Amended final balance due date was 18 March 2026."
+            ),
+        ),
+        candidate(
+            "final-receipt",
+            document_title="Final Balance Payment Receipt",
+            source_filename="04_final_payment_receipt.pdf",
+            text=(
+                "Payment component: Final balance\n"
+                "Date received: 19 March 2026."
+            ),
+        ),
+    ]
+
+    result = generator.generate(
+        "Was the final balance received by the amended deadline? "
+        "Explain using the due date and receipt date.",
+        candidates,
+        "matter-1",
+    )
+
+    claim = result["claims"][0]
+    assert "18 March 2026" in claim["text"]
+    assert "19 March 2026" in claim["text"]
+    assert "one day" in claim["text"]
+    assert claim["source_ids"] == ["S1", "S2"]
+    assert any(
+        "deterministic answer" in warning.lower()
+        for warning in result["response_warnings"]
+    )
+    assert len(opener.requests) == 3

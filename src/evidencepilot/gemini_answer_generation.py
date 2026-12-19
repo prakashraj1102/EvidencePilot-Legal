@@ -19,6 +19,7 @@ from .legal_answer_generation import (
     LocalAnswerError,
     _build_explicit_outstanding_balance_answer,
     _build_explicit_unchanged_charge_answer,
+    _build_explicit_deadline_comparison_answer,
     _build_identifier_type_answer,
     _build_indexed_identifier_answer,
     _is_chronology_query,
@@ -279,6 +280,10 @@ class GeminiLegalAnswerGenerator:
                 )
                 if fallback_answer is None:
                     fallback_answer = _build_explicit_unchanged_charge_answer(
+                        query, sources, allowed_ids
+                    )
+                if fallback_answer is None:
+                    fallback_answer = _build_explicit_deadline_comparison_answer(
                         query, sources, allowed_ids
                     )
 
