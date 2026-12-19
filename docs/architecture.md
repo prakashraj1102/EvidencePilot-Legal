@@ -55,9 +55,17 @@ flowchart TB
         FUSE[Reciprocal Rank Fusion]
         RERANK[Cross-encoder reranking]
         CTX[Evidence/context assembly]
-        LLM[Local Phi-4-mini 3.8B via Ollama]
+        PROVIDER{Selected answer provider}
+        PHI[Local Phi-4-mini via Ollama]
+        CONSENT{Gemini data-sharing acknowledged?}
+        GEM[Online Gemini API]
+        REL[Shared reliability checks]
+        RETRY[One corrective retry]
+        FALLBACK[Deterministic evidence fallback]
         VAL[Answer schema and source-ID validation]
-        OUT[Answer with supporting sources]
+        OUT[Answer or status with supporting sources]
+        BLOCK[Cloud request blocked; show consent requirement]
+        ABSTAIN[Insufficient evidence; abstain]
 
         Q --> ROUTE
         ROUTE -->|yes| LOOKUP
@@ -65,8 +73,19 @@ flowchart TB
         ROUTE -->|no| LEX
         DENSE --> FUSE
         LEX --> FUSE
-        FUSE --> RERANK --> CTX --> LLM --> VAL --> OUT
-        LOOKUP --> CTX
+        FUSE --> RERANK --> CTX --> PROVIDER
+        PROVIDER -->|local| PHI
+        PROVIDER -->|cloud| CONSENT
+        CONSENT -->|yes| GEM
+        CONSENT -->|no| BLOCK --> UI
+        PHI --> VAL
+        GEM --> VAL
+        VAL --> REL
+        REL -->|checks pass| OUT
+        REL -->|correction needed| RETRY --> PROVIDER
+        REL -->|insufficient evidence| ABSTAIN --> OUT
+        REL -->|still unreliable; supported case| FALLBACK --> OUT
+        LOOKUP --> OUT
     end
 
     UI --> Q
@@ -114,30 +133,26 @@ The design aims to preserve links from indexed chunks back to their source docum
 
 ## 4. Question-answering workflow
 
-```mermaid
-flowchart TD
-    A[Question submitted within a matter] --> B{Identifier lookup applicable?}
-    B -->|Yes| C[Deterministic document-wide identifier search]
-    B -->|No| D[Dense vector retrieval]
-    B -->|No| E[BM25 lexical retrieval]
-    D --> F[Reciprocal Rank Fusion]
-    E --> F
-    F --> G[Cross-encoder reranking]
-    C --> H[Evidence/context assembly]
-    G --> H
-    H --> I[Phi-4-mini 3.8B through local Ollama]
-    I --> J[Validate answer structure and source IDs]
-    J --> K[Display answer and supporting passages]
-```
+The complete provider-aware workflow is shown in the high-level component diagram in Section 2. The responsibilities below explain the individual stages.
 
 ### Retrieval and generation responsibilities
 
-1. **Matter scoping:** retrieval is performed for the selected matter rather than across every matter's documents.
-2. **Identifier fast path:** supported identifier questions use deterministic document-wide lookup and check the requested identifier type/value. This is separate from semantic ranking.
-3. **Hybrid retrieval:** ordinary questions use dense retrieval and BM25. Reciprocal Rank Fusion combines their candidate lists.
-4. **Reranking:** a cross-encoder reranks the fused candidates before evidence is assembled.
-5. **Local generation:** Phi-4-mini 3.8B generates the answer through the local Ollama service.
-6. **Validation:** the application validates the response schema and that cited source IDs belong to the retrieved evidence set before presenting the result.
+1. **Matter scoping:** retrieval is restricted to the selected matter.
+2. **Identifier fast path:** supported identifier queries use deterministic document-wide lookup and identifier-type checks. This path bypasses LLM generation.
+3. **Hybrid retrieval:** ordinary questions use dense semantic retrieval and BM25 lexical retrieval.
+4. **Candidate fusion:** Reciprocal Rank Fusion combines the dense and lexical candidate lists.
+5. **Reranking:** a Cross-Encoder reranks the fused candidates before evidence is assembled.
+6. **Provider selection:** Phi-4-mini is the local/offline provider through Ollama. Gemini is an optional online provider.
+7. **Cloud consent:** Gemini requires explicit data-sharing acknowledgement before the question and selected evidence are sent.
+8. **Structured generation:** the selected provider generates an answer using the supplied evidence and expected response structure.
+9. **Citation validation:** the application checks that cited source IDs belong to the evidence supplied to the generator.
+10. **Reliability handling:** shared checks assess answer sufficiency and known failure patterns. One corrective generation retry is allowed.
+11. **Deterministic fallbacks:** supported cases can use programmatic answers constructed from explicit, unambiguous evidence when generation remains unreliable.
+12. **Provider isolation:** a Gemini failure does not silently switch to Phi-4-mini, and a Phi-4-mini failure does not silently switch to Gemini.
+
+### Citation and semantic-support boundary
+
+Source-ID validation confirms that a cited identifier belongs to the evidence supplied to the generator. It does not independently prove that the cited passage semantically supports every claim in the answer. Exact gold-chunk citation metrics are useful evaluation signals, but they are not a substitute for semantic-support verification.
 
 ## 5. Runtime and deployment view
 
@@ -147,6 +162,7 @@ flowchart LR
     APP -->|subprocess / worker interpreter| DOC[Dedicated Docling Python environment]
     APP -->|local HTTP API| O[Ollama service]
     O --> PHI[phi4-mini:3.8b]
+    APP -->|question and selected passages (after user consent)| GEM[Gemini API]
     APP --> EMB[Cached embedding model\nall-MiniLM-L6-v2]
     APP --> RER[Cached reranker\nms-marco-MiniLM-L6-v2]
     APP --> Q[(Local Qdrant storage)]
@@ -168,8 +184,10 @@ The two environments are separate intentionally. The paths above describe the cu
 
 - **Matter boundary:** document workspaces and retrieval are associated with a selected matter.
 - **Review boundary:** content is not intended to become index-eligible solely because extraction or automated quality assessment succeeded; the review workflow provides an approval/quarantine step.
-- **Source boundary:** answers should cite source IDs from the retrieved evidence, and the application validates those IDs.
-- **Runtime boundary:** local matter data, Qdrant files, and generated evaluation outputs are runtime artifacts and are excluded from Git.
+- **Source boundary:** answers can cite only the evidence provided to the model. The application checks that the cited source IDs are valid.
+- **Cloud boundary:** Phi-4-mini runs locally. Gemini receives the question and selected passages only after the user agrees to share them.
+- **Provider boundary:** the application does not automatically switch to another model when a provider fails.
+- **Runtime boundary:** local documents, Qdrant data, and generated evaluation results are kept out of Git.
 - **Evaluation boundary:** the tracked synthetic corpus is fictional and must not be represented as real-client data or proof of legal correctness.
 
 ## 7. Known scope and limitations
@@ -177,6 +195,9 @@ The two environments are separate intentionally. The paths above describe the cu
 - The current application is PDF-oriented; the Streamlit upload control accepts PDF files.
 - The current UI enforces a 50 MB maximum per uploaded PDF.
 - The launcher defaults to Docling, while the PyMuPDF worker remains available as an alternative path.
-- The answer generator is configured for the local `phi4-mini:3.8b` Ollama model.
-- The benchmark corpus is synthetic. Performance on it does not establish performance on real legal documents or matters.
-- Retrieval, extraction, and generation can all fail or omit relevant content. Human verification against the original PDF remains necessary.
+- Phi-4-mini through Ollama is the local answer provider. Gemini is an optional online provider.
+- Gemini answer-generation tests encountered repeated HTTP 503 errors. Its answer quality has not yet been measured.
+- The benchmark uses fictional legal documents and does not establish performance on real legal matters.
+- One multi-event chronology question (LQ036) remains unresolved in the Phi-4 evaluation.
+- Citation ID validation does not prove that every cited passage supports the generated claim.
+- Human verification against the original PDF is still necessary.

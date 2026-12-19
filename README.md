@@ -2,7 +2,7 @@
 
 **A standalone, local-first, matter-scoped legal document assistant.**
 
-EvidencePilot Legal organizes legal PDFs by matter, prepares source-traceable passages, supports quality review before indexing, and retrieves evidence to answer questions using a locally hosted language model.
+EvidencePilot Legal organizes legal PDFs by matter, prepares source-traceable passages, supports quality review before indexing, and retrieves evidence for answer generation through local Phi-4-mini or optional online Gemini.
 
 > **Important:** EvidencePilot Legal is a research and document-assistance prototype. It does not provide legal advice, determine legal rights, or replace review by a qualified legal professional. Answers can be incomplete or incorrect and should be checked against the cited source documents.
 
@@ -16,7 +16,8 @@ EvidencePilot Legal organizes legal PDFs by matter, prepares source-traceable pa
 - **Matter-scoped indexing:** index eligible approved content in local Qdrant and maintain BM25 retrieval data.
 - **Hybrid retrieval:** combine dense retrieval and BM25 using Reciprocal Rank Fusion (RRF), followed by cross-encoder reranking.
 - **Identifier lookup:** use a deterministic document-wide lookup path for supported identifier queries, with identifier-type checks intended to avoid confusing different reference types.
-- **Local answer generation:** generate answers through Ollama using `phi4-mini:3.8b`, then validate answer structure and cited source IDs.
+- **Dual answer providers:** use offline/local Phi-4-mini through Ollama or optionally select online Gemini for cloud-based answer generation.
+- **Answer reliability:** validate structured responses and citation IDs, check evidence sufficiency, allow one corrective generation retry, and use deterministic fallbacks for supported legal scenarios.
 - **Synthetic evaluation:** maintain a versioned, fictional legal-document corpus and curated questions for repeatable retrieval and answer-quality checks.
 
 ## Architecture
@@ -38,8 +39,14 @@ The application has two main workflows: document ingestion and question answerin
 2. Route supported identifier queries through deterministic lookup; otherwise run hybrid retrieval.
 3. Fuse dense and BM25 candidates with RRF and rerank them.
 4. Build an evidence context from the selected passages.
-5. Generate an answer with local Phi-4-mini through Ollama.
-6. Validate the response structure and source IDs before displaying the answer and supporting passages.
+5. Generate an answer using the selected provider: local Phi-4-mini through Ollama or optional online Gemini.
+6. Validate the response structure and source IDs, then apply shared reliability checks before displaying the answer and supporting passages.
+
+### Provider selection and privacy
+
+Document storage, indexing, and retrieval remain local. Gemini is an optional cloud provider, not an automatic fallback for Phi-4-mini. When Gemini is selected, the application requires explicit data-sharing acknowledgement before sending the user's question and selected evidence to the external API. Original PDFs, matter workspaces, and local indexes are not uploaded as part of this answer-generation request.
+
+Provider failures are surfaced rather than silently switching providers.
 
 ## Technology
 
@@ -52,7 +59,7 @@ The application has two main workflows: document ingestion and question answerin
 | Lexical search | BM25 (`rank-bm25`) |
 | Candidate fusion | Reciprocal Rank Fusion (RRF) |
 | Reranking | `cross-encoder/ms-marco-MiniLM-L6-v2` |
-| Answer generation | Ollama with `phi4-mini:3.8b` |
+| Answer generation | Local Phi-4-mini through Ollama; optional online Gemini API |
 | Data validation | Pydantic and project-specific validation/tests |
 | Evaluation | Versioned synthetic corpus and ground-truth benchmarks |
 
@@ -141,8 +148,18 @@ Do not commit real client/case documents, matter workspaces, local vector-store 
 
 ## Evaluation scope
 
+See [evaluation results](docs/evaluation.md) for benchmark metrics, methodology, and known limitations.
+
 The checked-in evaluation corpus contains fictional documents and synthetic ground-truth questions. Its results are useful for controlled regression testing of this prototype; they are **not** evidence of performance on real legal matters, a guarantee of legal accuracy, or a substitute for domain-expert evaluation.
 
+### Benchmark highlights
+
+- **Retrieval:** 99.15% Hybrid Recall@20 and 90.34% Reranked Recall@5.
+- **Phi-4-mini answers:** 81.82% required-fact completeness (36/44) and 100% abstention accuracy (6/6).
+- **Evidence quality:** 63.14% exact gold-chunk citation precision and 79.81% evidence coverage.
+- **Testing:** 262 automated tests passed.
+
+These results use a 50-question synthetic legal benchmark. Answer metrics include targeted regression updates rather than a fresh full 50-question run. Gemini answer quality remains unmeasured due to API availability errors.
 ## Current project status
 
 EvidencePilot Legal is maintained as a separate project from the original EvidencePilot research-paper application. The current local setup reuses the original project's Python environments, but the Legal source tree, runtime data locations, and Git repository are separate.
