@@ -17,6 +17,8 @@ from google.genai import types
 from .legal_answer_generation import (
     SYSTEM_PROMPT,
     LocalAnswerError,
+    _build_explicit_outstanding_balance_answer,
+    _build_explicit_unchanged_charge_answer,
     _build_identifier_type_answer,
     _build_indexed_identifier_answer,
     _is_chronology_query,
@@ -272,15 +274,37 @@ class GeminiLegalAnswerGenerator:
             retry_answer = self._validate(retry_raw, allowed_ids)
             unresolved = _reliability_retry_reasons(query, retry_answer, sources)
             if unresolved:
-                raise GeminiAnswerError(
-                    "Answer failed evidence-consistency checks after one corrective generation: "
-                    + "; ".join(unresolved)
+                fallback_answer = _build_explicit_outstanding_balance_answer(
+                    query, sources, allowed_ids
                 )
-            retry_answer.setdefault("response_warnings", []).append(
-                "The initial response failed an evidence-consistency check and was corrected in one retry."
-            )
-            answers.append(retry_answer)
-            final_answer = retry_answer
+                if fallback_answer is None:
+                    fallback_answer = _build_explicit_unchanged_charge_answer(
+                        query, sources, allowed_ids
+                    )
+
+                fallback_unresolved = (
+                    _reliability_retry_reasons(query, fallback_answer, sources)
+                    if fallback_answer is not None else unresolved
+                )
+                if fallback_answer is None or fallback_unresolved:
+                    raise GeminiAnswerError(
+                        "Answer failed evidence-consistency checks after one corrective generation: "
+                        + "; ".join(fallback_unresolved)
+                    )
+
+                fallback_answer.setdefault("response_warnings", []).append(
+                    "The model's corrective retry remained inconsistent. "
+                    "A deterministic answer was constructed from an "
+                    "explicitly supported field or clause in the supplied source evidence."
+                )
+                final_answer = fallback_answer
+            else:
+                retry_answer.setdefault("response_warnings", []).append(
+                    "The initial response failed an evidence-consistency check and was corrected in one retry."
+                )
+                final_answer = retry_answer
+
+            answers.append(final_answer)
         else:
             final_answer = answers[0]
 

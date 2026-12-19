@@ -268,6 +268,113 @@ def test_unresolved_reliability_problem_fails_after_one_correction() -> None:
     assert len(client.interactions.calls) == 2
 
 
+def test_outstanding_balance_fallback_is_used_after_unresolved_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wrong_answer = answer_json("The outstanding sale balance was INR 5,000.")
+    generator, client = make_generator([
+        fake_interaction(wrong_answer),
+        fake_interaction(wrong_answer),
+    ])
+
+    sources = [
+        {
+            "source_id": "S1",
+            "document_title": "Final Balance Payment Receipt",
+            "source_filename": "04_final_payment_receipt.pdf",
+            "text": (
+                "The Seller confirms that the final balance payment has been received "
+                "and that the outstanding sale balance is INR 0 as at 19 March 2026."
+            ),
+        },
+        {
+            "source_id": "S2",
+            "document_title": "Initial Payment Receipt and Account Summary",
+            "source_filename": "03_initial_payment_receipt.pdf",
+            "text": "The outstanding balance after this receipt is INR 31,00,000.",
+        },
+        {
+            "source_id": "S3",
+            "document_title": "Final Balance Payment Receipt",
+            "source_filename": "04_final_payment_receipt.pdf",
+            "text": (
+                "Section: Final Balance Payment Receipt\n"
+                "Description: Outstanding sale balance\n"
+                "Date received: As at 19 March 2026\n"
+                "Amount (INR): 0"
+            ),
+        },
+    ]
+    monkeypatch.setattr(
+        gemini_module,
+        "build_evidence_context",
+        lambda query, candidates, workspace_id, max_sources: (sources, {}),
+    )
+
+    result = generator.generate(
+        "After the final receipt was issued, what sale balance remained outstanding?",
+        [make_candidate()],
+        WORKSPACE_ID,
+    )
+
+    claim = result["claims"][0]
+    assert "INR 0" in claim["text"]
+    assert claim["source_ids"] == ["S1", "S3"]
+    assert result["insufficient_evidence"] is False
+    assert any(
+        "deterministic answer" in warning.lower()
+        for warning in result["response_warnings"]
+    )
+    assert result["external_api_used"] is True
+    assert len(client.interactions.calls) == 2
+
+
+def test_unchanged_charge_fallback_is_used_after_unresolved_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wrong_answer = answer_json(
+        "Amendment No. 1 changed the late-payment charge rate."
+    )
+    generator, client = make_generator([
+        fake_interaction(wrong_answer),
+        fake_interaction(wrong_answer),
+    ])
+
+    sources = [{
+        "source_id": "S1",
+        "text": (
+            "The original late payment charge remains unchanged at "
+            "0.05% of the overdue instalment per calendar day, "
+            "subject to the original 10-day cap."
+        ),
+    }]
+    monkeypatch.setattr(
+        gemini_module,
+        "build_evidence_context",
+        lambda query, candidates, workspace_id, max_sources: (sources, {}),
+    )
+
+    result = generator.generate(
+        "Did Amendment No. 1 change the late-payment charge rate?",
+        [make_candidate()],
+        WORKSPACE_ID,
+    )
+
+    claim = result["claims"][0]
+    assert claim["text"].startswith("No.")
+    assert "0.05%" in claim["text"]
+    assert "per calendar day" in claim["text"]
+    assert "10-day cap" in claim["text"]
+    assert claim["source_ids"] == ["S1"]
+    assert result["insufficient_evidence"] is False
+    assert any(
+        "deterministic answer" in warning.lower()
+        for warning in result["response_warnings"]
+    )
+    assert result["external_api_used"] is True
+    assert len(client.interactions.calls) == 2
+
+
 def test_partial_abstention_is_cleaned_by_shared_validator() -> None:
     abstention = json.dumps(
         {
