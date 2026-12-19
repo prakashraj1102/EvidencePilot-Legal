@@ -1,4 +1,5 @@
-from evidencepilot.legal_answer_generation import _is_chronology_query, _reliability_retry_reasons
+from evidencepilot.legal_answer_generation import (_build_explicit_outstanding_balance_answer,
+    _build_explicit_unchanged_charge_answer, _is_chronology_query, _reliability_retry_reasons)
 from evidencepilot.legal_retrieval import _chronology_subqueries
 
 
@@ -56,3 +57,400 @@ def test_normal_query_does_not_expand_retrieval_or_retry():
     answer = {"claims": [{"text": "INR 12,50,000.", "source_ids": ["S1"]}], "insufficient_evidence": False, "insufficiency_reason": ""}
     sources = [_source("S1", "Amount (INR): 12,50,000")]
     assert _reliability_retry_reasons(query, answer, sources) == []
+
+
+# Regression tests for precise field and role consistency.
+
+def test_property_address_cannot_be_replaced_by_seller_address():
+    answer = {
+        "claims": [{
+            "text": "The property address is 12 Lotus Lane, Patna, Bihar 800001.",
+            "source_ids": ["S1"],
+        }],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    }
+    sources = [_source(
+        "S1",
+        "Seller address: 12 Lotus Lane, Patna, Bihar 800001\n"
+        "Buyer address: 8 Lake Road, Muzaffarpur, Bihar 842001\n"
+        "Property address: 42 River View Road, Patna, Bihar 800001",
+    )]
+    reasons = _reliability_retry_reasons("What is the property address?", answer, sources)
+    assert any("property address" in reason.lower() for reason in reasons)
+
+
+def test_correct_property_address_does_not_trigger_retry():
+    answer = {
+        "claims": [{
+            "text": "The property address is 42 River View Road, Patna, Bihar 800001.",
+            "source_ids": ["S1"],
+        }],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    }
+    sources = [_source(
+        "S1",
+        "Seller address: 12 Lotus Lane, Patna, Bihar 800001\n"
+        "Property address: 42 River View Road, Patna, Bihar 800001",
+    )]
+    assert _reliability_retry_reasons("What is the property address?", answer, sources) == []
+
+
+def test_witness_role_is_not_inferred_from_seller_name():
+    answer = {
+        "claims": [{
+            "text": "The witness was Ms. Kavya Sharma.",
+            "source_ids": ["S1"],
+        }],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    }
+    sources = [_source("S1", "Seller: Ms. Kavya Sharma.")]
+    reasons = _reliability_retry_reasons(
+        "Who was the witness to the agreement signing?", answer, sources
+    )
+    assert any("does not identify a witness" in reason.lower() for reason in reasons)
+
+
+def test_explicit_witness_label_does_not_trigger_retry():
+    answer = {
+        "claims": [{
+            "text": "The witness was Ms. Kavya Sharma.",
+            "source_ids": ["S1"],
+        }],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    }
+    sources = [_source("S1", "Witness: Ms. Kavya Sharma.")]
+    assert _reliability_retry_reasons(
+        "Who was the witness to the agreement signing?", answer, sources
+    ) == []
+
+
+def test_explicit_outstanding_balance_prevents_incorrect_abstention():
+    answer = {
+        "claims": [],
+        "insufficient_evidence": True,
+        "insufficiency_reason": "The amount is not stated in the supplied evidence.",
+    }
+    sources = [_source(
+        "S1", "The outstanding balance after this receipt is INR 31,00,000."
+    )]
+    reasons = _reliability_retry_reasons(
+        "What was the outstanding sale balance after the initial receipt?",
+        answer,
+        sources,
+    )
+    assert any("INR 3100000" in reason for reason in reasons)
+
+
+def test_correct_outstanding_balance_does_not_trigger_retry():
+    answer = {
+        "claims": [{
+            "text": "The outstanding balance was INR 31,00,000.",
+            "source_ids": ["S1"],
+        }],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    }
+    sources = [_source(
+        "S1", "The outstanding balance after this receipt is INR 31,00,000."
+    )]
+    assert _reliability_retry_reasons(
+        "What was the outstanding sale balance after the initial receipt?",
+        answer,
+        sources,
+    ) == []
+
+
+def test_explicitly_unchanged_charge_cannot_be_reported_as_changed():
+    answer = {
+        "claims": [{
+            "text": "Amendment No. 1 changed the late-payment charge rate.",
+            "source_ids": ["S1"],
+        }],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    }
+    sources = [_source(
+        "S1",
+        "The original late payment charge remains unchanged at 0.05% per calendar day.",
+    )]
+    reasons = _reliability_retry_reasons(
+        "Did Amendment No. 1 change the late-payment charge rate?",
+        answer,
+        sources,
+    )
+    assert any("explicitly says" in reason.lower() for reason in reasons)
+
+
+def test_unchanged_charge_answer_does_not_trigger_retry():
+    answer = {
+        "claims": [{
+            "text": "The late-payment charge remains unchanged at 0.05% per calendar day.",
+            "source_ids": ["S1"],
+        }],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    }
+    sources = [_source(
+        "S1",
+        "The original late payment charge remains unchanged at 0.05% per calendar day.",
+    )]
+    assert _reliability_retry_reasons(
+        "Did Amendment No. 1 change the late-payment charge rate?",
+        answer,
+        sources,
+    ) == []
+
+
+def test_property_address_field_value_layout_is_recognised():
+    answer = {
+        "claims": [{"text": "12 Lotus Lane, Patna, Bihar 800001.", "source_ids": ["S1"]}],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    }
+    sources = [_source(
+        "S1",
+        "Field: Seller address\nValue: 12 Lotus Lane, Patna, Bihar 800001\n"
+        "Field: Property address\nValue: 42 River View Road, Patna, Bihar 800001",
+    )]
+    reasons = _reliability_retry_reasons(
+        "What is the full address of the property being sold?", answer, sources
+    )
+    assert any("property address" in reason.lower() for reason in reasons)
+
+
+def test_initial_receipt_balance_is_selected_over_later_final_balance():
+    answer = {
+        "claims": [],
+        "insufficient_evidence": True,
+        "insufficiency_reason": "The balance is not reported.",
+    }
+    sources = [
+        {
+            **_source("S1", "The outstanding sale balance is INR 0 as at 19 March 2026."),
+            "document_title": "Final Balance Payment Receipt",
+            "source_filename": "04_final_payment_receipt.pdf",
+        },
+        {
+            **_source("S2", "The outstanding balance after this receipt is INR 31,00,000."),
+            "document_title": "Initial Payment Receipt and Account Summary",
+            "source_filename": "03_initial_payment_receipt.pdf",
+        },
+    ]
+    reasons = _reliability_retry_reasons(
+        "What outstanding sale balance did the initial receipt report?", answer, sources
+    )
+    assert any("INR 3100000" in reason for reason in reasons)
+
+
+def test_final_receipt_balance_is_selected_over_initial_balance():
+    answer = {
+        "claims": [{
+            "text": "The final receipt was issued on 19 March 2026.",
+            "source_ids": ["S1"],
+        }],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    }
+    sources = [
+        {
+            **_source("S1", "The outstanding sale balance is INR 0 as at 19 March 2026."),
+            "document_title": "Final Balance Payment Receipt",
+            "source_filename": "04_final_payment_receipt.pdf",
+        },
+        {
+            **_source("S2", "The outstanding balance after this receipt is INR 31,00,000."),
+            "document_title": "Initial Payment Receipt and Account Summary",
+            "source_filename": "03_initial_payment_receipt.pdf",
+        },
+    ]
+    reasons = _reliability_retry_reasons(
+        "After the final receipt was issued, what sale balance remained outstanding?",
+        answer,
+        sources,
+    )
+    assert any("INR 0" in reason for reason in reasons)
+
+
+def test_correct_final_receipt_zero_balance_does_not_trigger_retry():
+    answer = {
+        "claims": [{
+            "text": "The outstanding sale balance after the final receipt was INR 0.",
+            "source_ids": ["S1"],
+        }],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    }
+    sources = [
+        {
+            **_source("S1", "The outstanding sale balance is INR 0 as at 19 March 2026."),
+            "document_title": "Final Balance Payment Receipt",
+            "source_filename": "04_final_payment_receipt.pdf",
+        },
+        {
+            **_source("S2", "The outstanding balance after this receipt is INR 31,00,000."),
+            "document_title": "Initial Payment Receipt and Account Summary",
+            "source_filename": "03_initial_payment_receipt.pdf",
+        },
+    ]
+    assert _reliability_retry_reasons(
+        "After the final receipt was issued, what sale balance remained outstanding?",
+        answer,
+        sources,
+    ) == []
+
+
+def test_deterministic_balance_fallback_uses_matching_receipt_and_citations():
+    sources = [
+        {
+            "source_id": "S1",
+            "document_title": "Final Balance Payment Receipt",
+            "source_filename": "04_final_payment_receipt.pdf",
+            "text": (
+                "The Seller confirms that the final balance payment has been received "
+                "and that the outstanding sale balance is INR 0 as at 19 March 2026."
+            ),
+        },
+        {
+            "source_id": "S2",
+            "document_title": "Initial Payment Receipt and Account Summary",
+            "source_filename": "03_initial_payment_receipt.pdf",
+            "text": "The outstanding balance after this receipt is INR 31,00,000.",
+        },
+        {
+            "source_id": "S3",
+            "document_title": "Final Balance Payment Receipt",
+            "source_filename": "04_final_payment_receipt.pdf",
+            "text": (
+                "Section: Final Balance Payment Receipt\n"
+                "Description: Outstanding sale balance\n"
+                "Date received: As at 19 March 2026\n"
+                "Amount (INR): 0"
+            ),
+        },
+    ]
+
+    answer = _build_explicit_outstanding_balance_answer(
+        "After the final receipt was issued, what sale balance remained outstanding?",
+        sources,
+        {"S1", "S2", "S3"},
+    )
+
+    assert answer is not None
+    assert "INR 0" in answer["claims"][0]["text"]
+    assert answer["claims"][0]["source_ids"] == ["S1", "S3"]
+    assert answer["insufficient_evidence"] is False
+
+
+def test_deterministic_balance_fallback_rejects_conflicting_amounts():
+    sources = [
+        {
+            "source_id": "S1",
+            "document_title": "Final Balance Payment Receipt",
+            "source_filename": "04_final_payment_receipt.pdf",
+            "text": "The outstanding sale balance is INR 0.",
+        },
+        {
+            "source_id": "S2",
+            "document_title": "Final Balance Payment Receipt",
+            "source_filename": "04_final_payment_receipt.pdf",
+            "text": "The outstanding sale balance is INR 5,000.",
+        },
+    ]
+
+    assert _build_explicit_outstanding_balance_answer(
+        "After the final receipt, what outstanding balance remained?",
+        sources,
+        {"S1", "S2"},
+    ) is None
+
+
+def test_deterministic_balance_fallback_requires_receipt_stage_metadata():
+    sources = [{
+        "source_id": "S1",
+        "text": "The outstanding sale balance is INR 0.",
+    }]
+
+    assert _build_explicit_outstanding_balance_answer(
+        "After the final receipt, what outstanding balance remained?",
+        sources,
+        {"S1"},
+    ) is None
+
+
+def test_balance_question_does_not_trigger_receipt_issue_date_check():
+    query = "After the final receipt was issued, what sale balance remained outstanding?"
+    answer = {
+        "claims": [{
+            "text": "The outstanding sale balance was INR 0.",
+            "source_ids": ["S1"],
+        }],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    }
+    sources = [_source(
+        "S1",
+        "This receipt is issued on 19 March 2026. "
+        "The outstanding sale balance is INR 0.",
+    )]
+
+    reasons = _reliability_retry_reasons(query, answer, sources)
+
+    assert not any("receipt issue date" in reason.lower() for reason in reasons)
+    assert reasons == []
+
+
+def test_unchanged_charge_fallback_extracts_complete_explicit_clause():
+    sources = [_source(
+        "S1",
+        "The original late payment charge remains unchanged at "
+        "0.05% of the overdue instalment per calendar day, "
+        "subject to the original 10-day cap. The Seller may waive the charge "
+        "through a separate signed written instrument.",
+    )]
+
+    answer = _build_explicit_unchanged_charge_answer(
+        "Did Amendment No. 1 change the late-payment charge rate?",
+        sources,
+        {"S1"},
+    )
+
+    assert answer is not None
+    claim = answer["claims"][0]
+    assert claim["text"].startswith("No.")
+    assert "0.05%" in claim["text"]
+    assert "per calendar day" in claim["text"]
+    assert "10-day cap" in claim["text"]
+    assert claim["source_ids"] == ["S1"]
+    assert answer["insufficient_evidence"] is False
+    assert _reliability_retry_reasons(
+        "Did Amendment No. 1 change the late-payment charge rate?",
+        answer,
+        sources,
+    ) == []
+
+
+def test_unchanged_charge_fallback_rejects_conflicting_explicit_clauses():
+    sources = [
+        _source(
+            "S1",
+            "The original late payment charge remains unchanged at "
+            "0.05% of the overdue instalment per calendar day, "
+            "subject to the original 10-day cap.",
+        ),
+        _source(
+            "S2",
+            "The original late payment charge remains unchanged at "
+            "0.04% of the overdue instalment per calendar day, "
+            "subject to the original 10-day cap.",
+        ),
+    ]
+
+    assert _build_explicit_unchanged_charge_answer(
+        "Did Amendment No. 1 change the late-payment charge rate?",
+        sources,
+        {"S1", "S2"},
+    ) is None

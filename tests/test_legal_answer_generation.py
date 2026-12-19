@@ -206,3 +206,169 @@ def test_generator_prompt_prioritizes_exact_question_and_role_names():
     prompt = payload["messages"][1]["content"]
     assert "Answer only what is asked" in prompt
     assert "actual person named under each role heading" in prompt
+
+
+# Regression tests for the local generator's corrective retry.
+
+class SequencedFakeOpener(FakeOpener):
+    def __init__(self, responses):
+        super().__init__({}, model_installed=True)
+        self.responses = list(responses)
+
+    def open(self, request, timeout):
+        self.requests.append((request, timeout))
+        if request.full_url.endswith("/api/tags"):
+            return FakeResponse({"models": [{"name": "phi4-mini:3.8b"}]})
+        if not self.responses:
+            raise AssertionError("No fake model response remains.")
+        return FakeResponse(self.responses.pop(0))
+
+
+def _ollama_claim_response(claim_text):
+    return {
+        "model": "phi4-mini:3.8b",
+        "message": {"content": json.dumps({
+            "claims": [{"text": claim_text, "source_ids": ["S1"]}],
+            "insufficient_evidence": False,
+            "insufficiency_reason": "",
+        })},
+        "done_reason": "stop",
+        "eval_count": 25,
+        "eval_duration": 2_000_000_000,
+        "load_duration": 100_000_000,
+        "prompt_eval_count": 100,
+    }
+
+
+_PROPERTY_ADDRESS_EVIDENCE = (
+    "Seller address: 12 Lotus Lane, Patna, Bihar 800001\n"
+    "Buyer address: 8 Lake Road, Muzaffarpur, Bihar 842001\n"
+    "Property address: 42 River View Road, Patna, Bihar 800001"
+)
+
+
+def test_local_generator_retries_and_corrects_wrong_address_field():
+    opener = SequencedFakeOpener([
+        _ollama_claim_response(
+            "The property address is 12 Lotus Lane, Patna, Bihar 800001."
+        ),
+        _ollama_claim_response(
+            "The property address is 42 River View Road, Patna, Bihar 800001."
+        ),
+    ])
+    generator = LocalLegalAnswerGenerator(opener=opener)
+
+    result = generator.generate(
+        "What is the property address?",
+        [candidate(text=_PROPERTY_ADDRESS_EVIDENCE)],
+        "matter-1",
+    )
+
+    assert "42 River View Road" in result["claims"][0]["text"]
+    assert any("corrected in one retry" in warning for warning in result["response_warnings"])
+    assert len(opener.requests) == 3  # tags check, initial generation, corrective generation
+
+
+def test_local_generator_rejects_wrong_address_field_if_retry_does_not_fix_it():
+    wrong_answer = _ollama_claim_response(
+        "The property address is 12 Lotus Lane, Patna, Bihar 800001."
+    )
+    opener = SequencedFakeOpener([wrong_answer, wrong_answer])
+    generator = LocalLegalAnswerGenerator(opener=opener)
+
+    with pytest.raises(LocalAnswerError, match="after one retry"):
+        generator.generate(
+            "What is the property address?",
+            [candidate(text=_PROPERTY_ADDRESS_EVIDENCE)],
+            "matter-1",
+        )
+
+    assert len(opener.requests) == 3
+
+
+def test_local_generator_uses_balance_fallback_after_failed_corrective_retry():
+    wrong_answer = _ollama_claim_response(
+        "The issue date of the final receipt is 19 March 2026."
+    )
+    opener = SequencedFakeOpener([wrong_answer, wrong_answer])
+    generator = LocalLegalAnswerGenerator(opener=opener)
+
+    candidates = [
+        candidate(
+            "final-prose",
+            document_title="Final Balance Payment Receipt",
+            source_filename="04_final_payment_receipt.pdf",
+            text=(
+                "The Seller confirms that the final balance payment has been received "
+                "and that the outstanding sale balance is INR 0 as at 19 March 2026."
+            ),
+        ),
+        candidate(
+            "initial-prose",
+            document_title="Initial Payment Receipt and Account Summary",
+            source_filename="03_initial_payment_receipt.pdf",
+            text="The outstanding balance after this receipt is INR 31,00,000.",
+        ),
+        candidate(
+            "final-table",
+            document_title="Final Balance Payment Receipt",
+            source_filename="04_final_payment_receipt.pdf",
+            text=(
+                "Section: Final Balance Payment Receipt\n"
+                "Description: Outstanding sale balance\n"
+                "Date received: As at 19 March 2026\n"
+                "Amount (INR): 0"
+            ),
+        ),
+    ]
+
+    result = generator.generate(
+        "After the final receipt was issued, what sale balance remained outstanding?",
+        candidates,
+        "matter-1",
+    )
+
+    claim = result["claims"][0]
+    assert "INR 0" in claim["text"]
+    assert claim["source_ids"] == ["S1", "S3"]
+    assert any(
+        "deterministic answer" in warning.lower()
+        for warning in result["response_warnings"]
+    )
+    assert len(opener.requests) == 3  # tags check, initial generation, corrective generation
+
+
+def test_local_generator_uses_explicit_unchanged_charge_fallback():
+    wrong_answer = _ollama_claim_response(
+        "Amendment No. 1 changed the late-payment charge rate."
+    )
+    opener = SequencedFakeOpener([wrong_answer, wrong_answer])
+    generator = LocalLegalAnswerGenerator(opener=opener)
+
+    amendment_clause = (
+        "The original late payment charge remains unchanged at "
+        "0.05% of the overdue instalment per calendar day, "
+        "subject to the original 10-day cap."
+    )
+
+    result = generator.generate(
+        "Did Amendment No. 1 change the late-payment charge rate?",
+        [candidate(
+            document_title="Amendment No. 1 to Sale and Purchase Agreement",
+            source_filename="02_amendment_no_1.pdf",
+            text=amendment_clause,
+        )],
+        "matter-1",
+    )
+
+    claim = result["claims"][0]
+    assert claim["text"].startswith("No.")
+    assert "0.05%" in claim["text"]
+    assert "per calendar day" in claim["text"]
+    assert "10-day cap" in claim["text"]
+    assert claim["source_ids"] == ["S1"]
+    assert any(
+        "deterministic answer" in warning.lower()
+        for warning in result["response_warnings"]
+    )
+    assert len(opener.requests) == 3

@@ -301,6 +301,264 @@ def _unique_dates(text: str) -> list[str]:
     return found
 
 
+
+
+def _normalise_evidence_value(value: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(value).casefold())
+
+
+
+def _labelled_address_values(sources: list[dict[str, Any]]) -> dict[str, set[str]]:
+    """Extract explicitly labelled addresses from structured and inline text."""
+    values: dict[str, set[str]] = {}
+
+    field_pattern = re.compile(
+        r"^\s*Field\s*:\s*(property|seller|buyer)(?:'s)?\s+address\s*$",
+        re.IGNORECASE,
+    )
+    value_pattern = re.compile(r"^\s*Value\s*:\s*(.*?)\s*$", re.IGNORECASE)
+    inline_pattern = re.compile(
+        r"^\s*(property|seller|buyer)(?:'s)?\s+address\s*:\s*(.*?)\s*$",
+        re.IGNORECASE,
+    )
+
+    for source in sources:
+        lines = str(source.get("text") or "").splitlines()
+
+        for index, line in enumerate(lines):
+            field_match = field_pattern.match(line)
+            if field_match:
+                role = field_match.group(1).casefold()
+                for following in lines[index + 1:index + 4]:
+                    if not following.strip():
+                        continue
+                    value_match = value_pattern.match(following)
+                    if value_match and value_match.group(1).strip():
+                        values.setdefault(role, set()).add(value_match.group(1).strip())
+                    break
+
+            inline_match = inline_pattern.match(line)
+            if inline_match and inline_match.group(2).strip():
+                role = inline_match.group(1).casefold()
+                values.setdefault(role, set()).add(inline_match.group(2).strip())
+
+    return values
+
+
+
+
+def _requested_receipt_stage(query: str) -> str | None:
+    value = (query or "").casefold()
+    initial = bool(re.search(r"\b(?:initial|first)\b.{0,60}\breceipt\b", value))
+    final = bool(re.search(r"\b(?:final|last)\b.{0,60}\breceipt\b", value))
+
+    # Refuse to choose a receipt when the question identifies both or neither.
+    if initial == final:
+        return None
+    return "initial" if initial else "final"
+
+
+def _extract_explicit_outstanding_balances(
+    sources: list[dict[str, Any]],
+    query: str,
+    *,
+    require_stage_metadata: bool = False,
+) -> dict[str, dict[str, Any]]:
+    """Extract explicitly labelled balances, retaining their supporting source IDs."""
+    stage = _requested_receipt_stage(query)
+    relevant_sources = sources
+
+    if stage:
+        stage_sources = [
+            item for item in sources
+            if re.search(
+                rf"\b{stage}\b",
+                " ".join(
+                    str(item.get(key) or "")
+                    for key in ("document_title", "source_filename", "section")
+                ).casefold(),
+            )
+        ]
+
+        if stage_sources:
+            relevant_sources = stage_sources
+        elif require_stage_metadata:
+            return {}
+
+    balance_pattern = re.compile(
+        r"\b(?:outstanding|remaining)\b.{0,80}\bbalance\b"
+        r"|\bbalance\b.{0,80}\b(?:outstanding|remaining)\b",
+        re.IGNORECASE,
+    )
+    currency_pattern = re.compile(
+        r"(?:\bINR\b|\bRs\.?|\u20b9)\s*([0-9][0-9,]*(?:\.\d{1,2})?)",
+        re.IGNORECASE,
+    )
+    table_amount_pattern = re.compile(
+        r"\bAmount\s*\(\s*INR\s*\)\s*:\s*([0-9][0-9,]*(?:\.\d{1,2})?)",
+        re.IGNORECASE,
+    )
+
+    records: dict[str, dict[str, Any]] = {}
+
+    def add_record(value: str, source_id: str) -> None:
+        key = re.sub(r"\D", "", value)
+        if not key or not source_id:
+            return
+
+        record = records.setdefault(key, {"display": value, "source_ids": []})
+        if source_id not in record["source_ids"]:
+            record["source_ids"].append(source_id)
+
+    for item in relevant_sources:
+        source_id = str(item.get("source_id") or "")
+        if not source_id:
+            continue
+
+        text = str(item.get("text") or "")
+
+        # Prose: the balance label and currency amount must occur together.
+        for fragment in re.split(r"(?<=[.!?])\s+|\r?\n", text):
+            if balance_pattern.search(fragment):
+                for value in currency_pattern.findall(fragment):
+                    add_record(value, source_id)
+
+        # Tables: the description and amount must belong to the same record.
+        for block in re.split(r"\n\s*\n", text):
+            if balance_pattern.search(block):
+                for value in table_amount_pattern.findall(block):
+                    add_record(value, source_id)
+
+    return records
+
+
+def _build_explicit_outstanding_balance_answer(
+    query: str,
+    sources: list[dict[str, Any]],
+    allowed_ids: set[str],
+) -> dict[str, Any] | None:
+    """Build a cited answer from an unambiguous receipt-stage balance."""
+    stage = _requested_receipt_stage(query)
+    if stage is None or not re.search(
+        r"\b(?:outstanding|remaining)\b.{0,60}\bbalance\b"
+        r"|\bbalance\b.{0,60}\b(?:outstanding|remaining)\b",
+        (query or "").casefold(),
+    ):
+        return None
+
+    records = _extract_explicit_outstanding_balances(
+        sources, query, require_stage_metadata=True
+    )
+    if len(records) != 1:
+        return None
+
+    record = next(iter(records.values()))
+    source_ids = [
+        source_id for source_id in record["source_ids"]
+        if source_id in allowed_ids
+    ]
+    if not source_ids:
+        return None
+
+    raw = json.dumps({
+        "claims": [{
+            "text": (
+                f"The outstanding sale balance recorded in the "
+                f"{stage} receipt was INR {record['display']}."
+            ),
+            "source_ids": source_ids,
+        }],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    })
+
+    return validate_model_output(raw, allowed_ids)
+
+
+def _build_explicit_unchanged_charge_answer(
+    query: str,
+    sources: list[dict[str, Any]],
+    allowed_ids: set[str],
+) -> dict[str, Any] | None:
+    """Answer an amendment charge-change question from an explicit unchanged clause."""
+    query_lower = (query or "").casefold()
+
+    asks_about_change = bool(re.search(
+        r"\b(?:change[sd]?|alter(?:ed|s)?|modif(?:y|ied|ies))\b",
+        query_lower,
+    ))
+    asks_about_late_charge = bool(
+        re.search(r"\blate[\s-]+payment\b", query_lower)
+        and re.search(r"\bcharge\b", query_lower)
+    )
+
+    if not (
+        "amendment" in query_lower
+        and asks_about_change
+        and asks_about_late_charge
+    ):
+        return None
+
+    # Require the explicit unchanged clause, the rate, the charging period,
+    # and the cap in the same sentence.
+    clause_pattern = re.compile(
+        r"\b(?:the\s+)?original\s+late[\s-]+payment\s+charge"
+        r"\s+remains\s+unchanged\b.*?"
+        r"(?=(?:\.\s|[!?]\s|$))",
+        re.IGNORECASE,
+    )
+
+    clauses: dict[str, dict[str, Any]] = {}
+
+    for source in sources:
+        source_id = str(source.get("source_id") or "")
+        if source_id not in allowed_ids:
+            continue
+
+        text = re.sub(r"\s+", " ", str(source.get("text") or "")).strip()
+
+        for match in clause_pattern.finditer(text):
+            clause = match.group(0).strip().rstrip(" ,;")
+
+            has_rate = bool(re.search(r"\b\d+(?:\.\d+)?\s*%", clause))
+            has_daily_period = bool(re.search(r"\bper\s+calendar\s+day\b", clause, re.I))
+            has_cap = bool(re.search(
+                r"\b(?:original\s+)?\d+\s*[-–]\s*day\s+cap\b",
+                clause,
+                re.I,
+            ))
+
+            if not (has_rate and has_daily_period and has_cap):
+                continue
+
+            key = clause.casefold()
+            record = clauses.setdefault(key, {
+                "clause": clause,
+                "source_ids": [],
+            })
+
+            if source_id not in record["source_ids"]:
+                record["source_ids"].append(source_id)
+
+    # Conflicting explicit clauses must never be resolved arbitrarily.
+    if len(clauses) != 1:
+        return None
+
+    record = next(iter(clauses.values()))
+    claim_text = "No. " + record["clause"]
+
+    raw = json.dumps({
+        "claims": [{
+            "text": claim_text,
+            "source_ids": record["source_ids"],
+        }],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    })
+
+    return validate_model_output(raw, allowed_ids)
+
+
 def _is_chronology_query(query: str) -> bool:
     value = (query or "").lower()
     return bool(
@@ -396,9 +654,14 @@ def _reliability_retry_reasons(
 
     # Receipt issue date and payment date are separate fields. The claim must
     # use the value from the passage that explicitly says the receipt was issued.
-    asks_receipt_issue_date = (
-        "receipt" in query_lower
-        and bool(re.search(r"\b(?:issued|issue date|date of issue)\b", query_lower))
+    asks_receipt_issue_date = bool(
+        re.search(
+            r"\b(?:when|on what date|what date)\b.{0,80}"
+            r"\breceipt\b.{0,40}\bissued\b",
+            query_lower,
+        )
+        or re.search(r"\bissue date\b", query_lower)
+        or re.search(r"\bdate of issue\b.{0,40}\breceipt\b", query_lower)
     )
     if asks_receipt_issue_date:
         issue_records: list[tuple[str, str]] = []
@@ -419,6 +682,121 @@ def _reliability_retry_reasons(
                     f"The receipt issue date is explicitly recorded as {expected_date} in source {expected_source_id}. "
                     "Answer with that issue date and cite the passage that says the receipt was issued. Do not use a payment received date."
                 )
+
+    # A specifically requested address must come from that party/property
+    # field, not from another address appearing in the same passage.
+    requested_address_field = None
+    if "address" in query_lower:
+        if re.search(
+            r"\b(?:seller|vendor)(?:'s)?\s+address\b"
+            r"|\baddress\s+of\s+(?:the\s+)?(?:seller|vendor)\b",
+            query_lower,
+        ):
+            requested_address_field = "seller"
+        elif re.search(
+            r"\b(?:buyer|purchaser)(?:'s)?\s+address\b"
+            r"|\baddress\s+of\s+(?:the\s+)?(?:buyer|purchaser)\b",
+            query_lower,
+        ):
+            requested_address_field = "buyer"
+        elif re.search(r"\bproperty\b|\bbeing sold\b", query_lower):
+            requested_address_field = "property"
+
+    if requested_address_field:
+        field_values = _labelled_address_values(sources).get(requested_address_field, set())
+        if len(field_values) == 1:
+            expected_address = next(iter(field_values))
+            if _normalise_evidence_value(expected_address) not in _normalise_evidence_value(claim_text):
+                reasons.append(
+                    f"The evidence explicitly labels the {requested_address_field} address as "
+                    f"{expected_address}. Answer with that field's value, not a seller, "
+                    "buyer, or other address."
+                )
+
+    # A witness role must not be inferred from a person's seller, buyer, or
+    # signatory role when none of the supplied passages identifies a witness.
+    asks_witness_role = bool(re.search(r"\bwitness(?:es|ed)?\b|\battest(?:ed|ing)?\b", query_lower))
+    source_mentions_witness_role = bool(
+        re.search(r"\bwitness(?:es|ed)?\b|\battest(?:ed|ing)?\b", source_lower)
+    )
+    if asks_witness_role and claims and not source_mentions_witness_role:
+        reasons.append(
+            "The question asks for a witness, but the supplied evidence does not identify "
+            "a witness or attesting person. Do not infer this role from a seller, buyer, "
+            "or other signatory. Return a clean abstention unless a source explicitly "
+            "supports the witness role."
+        )
+
+    # If the question asks for an outstanding balance and the source explicitly
+    # gives one currency amount, an abstention or different amount needs correction.
+    asks_outstanding_balance = bool(re.search(
+        r"\b(?:outstanding|remaining)\b.{0,60}\bbalance\b"
+        r"|\bbalance\b.{0,60}\b(?:outstanding|remaining)\b",
+        query_lower,
+    ))
+    if asks_outstanding_balance:
+        explicit_amounts = _extract_explicit_outstanding_balances(sources, query)
+        if len(explicit_amounts) == 1:
+            expected_amount = next(iter(explicit_amounts))
+            claim_amounts = {
+                re.sub(r"\D", "", value)
+                for value in re.findall(
+                    r"(?<!\d)\d[\d,]*(?:\.\d{1,2})?(?!\d)", claim_text
+                )
+            }
+            if expected_amount not in claim_amounts:
+                reasons.append(
+                    f"The supplied evidence explicitly states the outstanding balance as "
+                    f"INR {expected_amount}. Provide that supported amount as a cited claim "
+                    "instead of abstaining or reporting a different amount."
+                )
+
+    # Do not allow an explicit 'unchanged' source statement to be turned into
+    # a claim that the same charge/rate/term was changed by an amendment.
+    asks_whether_changed = bool(re.search(
+        r"\b(?:change[sd]?|alter(?:ed|s)?|modif(?:y|ied|ies)|"
+        r"increas(?:ed|es)|decreas(?:ed|es)|revis(?:e|ed|es))\b",
+        query_lower,
+    ))
+    subject_patterns = {
+        "late payment": r"\blate[\s-]+payment\b",
+        "charge": r"\bcharge\b",
+        "rate": r"\brate\b",
+        "fee": r"\bfee\b",
+        "penalty": r"\bpenalt(?:y|ies)\b",
+        "interest": r"\binterest\b",
+    }
+    query_subjects = {
+        name for name, pattern in subject_patterns.items()
+        if re.search(pattern, query_lower)
+    }
+    source_subjects = {
+        name for name, pattern in subject_patterns.items()
+        if re.search(pattern, source_lower)
+    }
+    source_explicitly_unchanged = bool(re.search(
+        r"\b(?:remain|remains|is|are|was|were)\s+unchanged\b"
+        r"|\bno\s+change\s+(?:to|in)\b"
+        r"|\bdoes?\s+not\s+change\b"
+        r"|\bnot\s+changed\b",
+        source_lower,
+    ))
+    claim_asserts_changed = bool(re.search(
+        r"\b(?:change[sd]?|alter(?:ed|s)?|modif(?:y|ied|ies)|"
+        r"increas(?:ed|es)|decreas(?:ed|es)|revis(?:e|d|es))\b",
+        claim_lower,
+    ))
+    if (
+        asks_whether_changed
+        and query_subjects.intersection(source_subjects)
+        and source_explicitly_unchanged
+        and claim_asserts_changed
+    ):
+        reasons.append(
+            "The source explicitly says this charge/rate/term remains unchanged, "
+            "but the answer says it changed. Reconcile the claim with the unchanged "
+            "statement and do not assert an amendment effect that the evidence contradicts."
+        )
 
     # A multi-event chronology answer must contain event/date pairs, not only
     # event labels. Trigger a retry only when the supplied passages contain
@@ -1022,13 +1400,36 @@ class LocalLegalAnswerGenerator:
             retry_answer = validate_model_output(retry_content, allowed_ids)
             unresolved = _reliability_retry_reasons(query, retry_answer, sources)
             if unresolved:
-                raise LocalAnswerError(
-                    "Answer failed evidence-consistency checks after one retry: " + "; ".join(unresolved)
+                fallback_answer = _build_explicit_outstanding_balance_answer(
+                    query, sources, allowed_ids
                 )
-            retry_answer.setdefault("response_warnings", []).append(
-                "The initial response failed an evidence-consistency check and was corrected in one retry."
-            )
-            answer = retry_answer
+                if fallback_answer is None:
+                    fallback_answer = _build_explicit_unchanged_charge_answer(
+                        query, sources, allowed_ids
+                    )
+
+                fallback_unresolved = (
+                    _reliability_retry_reasons(query, fallback_answer, sources)
+                    if fallback_answer is not None else unresolved
+                )
+                if fallback_answer is None or fallback_unresolved:
+                    raise LocalAnswerError(
+                        "Answer failed evidence-consistency checks after one retry: "
+                        + "; ".join(fallback_unresolved)
+                    )
+
+                fallback_answer.setdefault("response_warnings", []).append(
+                    "The model's corrective retry remained inconsistent. "
+                    "A deterministic answer was constructed from an "
+                    "explicitly supported field or clause in the supplied source evidence."
+                )
+                answer = fallback_answer
+            else:
+                retry_answer.setdefault("response_warnings", []).append(
+                    "The initial response failed an evidence-consistency check and was corrected in one retry."
+                )
+                answer = retry_answer
+
             response = retry_response
         generated = int(response.get("eval_count") or 0)
         duration_ns = int(response.get("eval_duration") or 0)
