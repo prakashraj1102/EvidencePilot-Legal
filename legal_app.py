@@ -11,8 +11,10 @@ os.environ["HF_HUB_OFFLINE"] = "1"
 os.environ["TRANSFORMERS_OFFLINE"] = "1"
 
 import streamlit as st
+from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parent
+load_dotenv(PROJECT_ROOT / '.env', override=False)
 SRC_DIR = PROJECT_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
@@ -27,6 +29,7 @@ from evidencepilot.legal_quality_ui import render_quality_assessment
 from evidencepilot.legal_retrieval import LegalRetrievalService
 from evidencepilot.legal_retrieval_ui import render_legal_search
 from evidencepilot.legal_answer_generation import LocalLegalAnswerGenerator
+from evidencepilot.gemini_answer_generation import GeminiLegalAnswerGenerator
 
 LEGAL_PARSER_BACKEND = os.environ.get("EVIDENCEPILOT_LEGAL_PARSER", "docling").strip().casefold()
 
@@ -85,6 +88,11 @@ def get_legal_retrieval_service(workspace_id: str) -> LegalRetrievalService:
 @st.cache_resource(show_spinner=False)
 def get_legal_answer_generator() -> LocalLegalAnswerGenerator:
     return LocalLegalAnswerGenerator(model="phi4-mini:3.8b")
+
+
+@st.cache_resource(show_spinner=False)
+def get_gemini_answer_generator() -> GeminiLegalAnswerGenerator:
+    return GeminiLegalAnswerGenerator()
 
 
 def _matter_label(matter: dict) -> str:
@@ -202,7 +210,10 @@ def render_documents(matter: dict) -> None:
     )
     st.caption("Original PDFs remain unchanged and are stored in this matter workspace.")
     render_processing(matter, records)
-    render_legal_search(st, matter, get_legal_retrieval_service, get_legal_answer_generator)
+    render_legal_search(
+    st, matter, get_legal_retrieval_service,
+    get_legal_answer_generator, get_gemini_answer_generator,
+)
 
 
 def render_processing(matter: dict, records: list[dict]) -> None:

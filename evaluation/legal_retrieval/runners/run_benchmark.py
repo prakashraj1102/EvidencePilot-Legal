@@ -2,7 +2,7 @@
 """Run EvidencePilot Legal synthetic benchmark against an already indexed workspace.
 
 Default: hybrid retrieval + reranking + deterministic identifier lookup.
-Add --answers to also call the local Ollama model for non-identifier questions.
+Add --answers to generate non-identifier answers using the selected provider.
 The script refuses to use the default/production legal Qdrant path or workspace.
 """
 from __future__ import annotations
@@ -316,13 +316,21 @@ def main() -> int:
     parser.add_argument("--candidate-k", type=int, default=20)
     parser.add_argument("--top-k", type=int, default=5)
     parser.add_argument("--device", default="cpu")
-    parser.add_argument("--model", default="phi4-mini:3.8b")
-    parser.add_argument("--answers", action="store_true", help="Also generate answers for non-identifier questions using local Ollama.")
+    parser.add_argument("--provider", choices=("phi4", "gemini"), default="phi4",
+                        help="Answer-generation provider; phi4 remains the default.")
+    parser.add_argument("--model", default="phi4-mini:3.8b", help="Local Ollama model.")
+    parser.add_argument("--gemini-model", default=None,
+                        help="Gemini model override; defaults to GEMINI_MODEL or the Free Tier model.")
+    parser.add_argument("--answers", action="store_true",
+                        help="Generate answers for general questions using the selected provider.")
     parser.add_argument("--question-ids", help="Optional comma-separated IDs for a focused rerun, e.g. LQ014.")
     args = parser.parse_args()
 
     script = Path(__file__).resolve()
     root = script.parents[3]
+    if args.provider == "gemini":
+        from dotenv import load_dotenv
+        load_dotenv(root / ".env", override=False)
     if args.workspace in {"local_default", "legal_d7909dd293024fd181a31188118d0020"}:
         raise SystemExit("Refusing to evaluate a production/default workspace.")
     qdrant_path = Path(args.qdrant_path)
@@ -350,6 +358,10 @@ def main() -> int:
         LocalAnswerError,
         LocalLegalAnswerGenerator,
         identify_requested_identifier_type,
+    )
+    from evidencepilot.gemini_answer_generation import (
+        GeminiAnswerError,
+        GeminiLegalAnswerGenerator,
     )
     from evidencepilot.legal_retrieval import LegalRetrievalService
     from evidencepilot.library_retrieval import LibraryHybridRetriever
@@ -383,12 +395,25 @@ def main() -> int:
         root, args.workspace, retriever=timed_retriever, reranker=timed_reranker
     )
     identifier_corpus = service.indexed_corpus_for_identifier_lookup()
-    generator = LocalLegalAnswerGenerator(model=args.model)
+    # Identifier questions always use this local deterministic implementation.
+    identifier_generator = LocalLegalAnswerGenerator(model=args.model)
+
+    generator = None
+    answer_model = None
+
     if args.answers:
-        generator.ensure_model_available()
+        if args.provider == "phi4":
+            generator = identifier_generator
+            generator.ensure_model_available()
+            answer_model = generator.model
+        else:
+            generator = GeminiLegalAnswerGenerator(model=args.gemini_model)
+            answer_model = generator.model
 
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    output_dir = base / "results" / f"{run_id}_{'answers' if args.answers else 'retrieval'}"
+    output_dir = base / "results" / (
+        f"{run_id}_{args.provider}_{'answers' if args.answers else 'retrieval'}"
+    )
     output_dir.mkdir(parents=True, exist_ok=False)
     filename_to_id = {Path(doc["filename"]).name: doc_ids[key] for key, doc in truth["documents"].items()}
     truth_with_docs = dict(truth)
@@ -410,6 +435,10 @@ def main() -> int:
                 "answerable": bool(question["answerable"]),
                 "retrieval_mode": "identifier_lookup" if is_identifier else "hybrid",
                 "identifier_type": identifier_type,
+                "answer_provider": (
+                    "deterministic_identifier_lookup"
+                    if is_identifier else args.provider if args.answers else None
+                ),
                 "gold_chunk_ids": sorted(gold),
                 "expected_answer": question.get("expected_answer"),
             }
@@ -455,15 +484,28 @@ def main() -> int:
                 if should_answer:
                     answer_started = time.perf_counter()
                     try:
-                        answer = generator.generate(
+                        selected_generator = (
+                            identifier_generator if is_identifier else generator
+                        )
+                        if selected_generator is None:
+                            raise RuntimeError(
+                                "Answer generation was requested without a configured provider."
+                            )
+
+                        answer = selected_generator.generate(
                             question["query"], final_rows, args.workspace,
                             max_sources=5,
                             identifier_corpus=identifier_corpus if is_identifier else None,
                         )
-                    except LocalAnswerError as exc:
+                    except (LocalAnswerError, GeminiAnswerError) as exc:
                         # Preserve strict source-ID validation. A rejected model answer is
                         # a generation failure, not a successful abstention.
                         row["answer_generation_error"] = f"{type(exc).__name__}: {exc}"
+                        row["answer_generation_status"] = (
+                            exc.category
+                            if isinstance(exc, GeminiAnswerError)
+                            else "generation_error"
+                        )
                         failed_answer = {
                             "claims": [], "insufficient_evidence": False,
                             "response_warnings": ["The model output failed answer validation; no answer was returned."],
@@ -471,7 +513,6 @@ def main() -> int:
                         row["answer_evaluation"] = answer_metrics(question, failed_answer)
                         row["answer_evaluation"]["generation_failed"] = True
                         row["citation_evaluation"] = citation_metrics(question, {}, sorted(gold))
-                        row["answer_generation_status"] = "rejected_by_validation"
                     else:
                         row["timings"]["answer_wall_seconds"] = round(time.perf_counter() - answer_started, 4)
                         row["answer"] = answer
@@ -485,7 +526,7 @@ def main() -> int:
                             row["identifier_lookup_correct"] = all(
                                 norm_fact(fact) in norm_fact(claims_text(answer)) for fact in expected_facts
                             ) if question["answerable"] else bool(answer.get("insufficient_evidence"))
-                if row.get("answer_generation_status") == "rejected_by_validation":
+                if row.get("answer_evaluation", {}).get("generation_failed"):
                     row["status"] = "completed_with_generation_error"
                 else:
                     row["status"] = "completed"
@@ -538,7 +579,10 @@ def main() -> int:
         "embedding_model": "sentence-transformers/all-MiniLM-L6-v2",
         "reranker_model": getattr(actual_reranker, "model_name", None),
         "answer_generation_enabled": bool(args.answers),
-        "answer_model": args.model if args.answers else None,
+        "selected_provider": args.provider,
+        "answer_provider": args.provider if args.answers else None,
+        "answer_model": answer_model,
+        "identifier_answer_provider": "local_deterministic_lookup",
     }
     (output_dir / "ground_truth_chunk_mapping.json").write_text(
         json.dumps(mapped, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"

@@ -64,12 +64,12 @@ def _render_answer(st, answer: dict) -> None:
     if answer.get("answer_generation") == "deterministic_identifier_check":
         st.caption(
             "Identifier lookup: deterministic local matching against all active eligible indexed chunks in this matter. "
-            "Phi-4-mini was not used. Unindexed and quarantined content is outside this search scope."
+            "No answer-generation model was used. This lookup was performed locally. Unindexed and quarantined content is outside this search scope."
         )
     else:
         metrics = answer["metrics"]
         st.caption(
-            f"Model: {answer['model']} · Local generation: {metrics['wall_seconds']} sec · "
+            f"Model: {answer['model']} · Generation time: {metrics['wall_seconds']} sec · "
             f"Generated tokens: {metrics['generated_tokens']} · "
             f"Speed: {metrics['generation_tokens_per_second'] or 'n/a'} tokens/sec"
         )
@@ -79,16 +79,53 @@ def _render_answer(st, answer: dict) -> None:
         )
 
 
-def render_legal_search(st, matter: dict, retrieval_service_factory, answer_generator_factory) -> None:
+def render_legal_search(
+    st,
+    matter: dict,
+    retrieval_service_factory,
+    answer_generator_factory,
+    gemini_answer_generator_factory=None,
+) -> None:
     """Retrieve and optionally answer using only local matter-scoped evidence."""
     st.divider()
     st.subheader("Ask this matter")
+    matter_id = matter["matter_id"]
+
+    local_provider = "Local Phi-4-mini"
+    gemini_provider = "Google Gemini 4 Hydrogen"
+
     st.caption(
-        "General questions use Dense + BM25 + RRF + Cross-encoder reranking, followed by local Phi-4-mini. "
-        "Explicit identifier questions use a deterministic scan of all active eligible indexed chunks in this matter."
+        "Evidence retrieval and indexing remain local. General answers use the selected provider. "
+        "Explicit identifier questions always use deterministic local lookup."
     )
 
-    matter_id = matter["matter_id"]
+    provider_options = [local_provider]
+    if gemini_answer_generator_factory is not None:
+        provider_options.append(gemini_provider)
+
+    answer_provider = st.selectbox(
+        "Answer-generation provider",
+        options=provider_options,
+        index=0,
+        key=f"legal_answer_provider_{matter_id}",
+    )
+
+    use_gemini = answer_provider == gemini_provider
+    gemini_acknowledged = False
+
+    if use_gemini:
+        st.warning(
+            "Google Gemini Free Tier disclosure: your question and the selected retrieved "
+            "evidence passages will be sent to Google for answer generation. Google may use "
+            "Free Tier prompts and responses to improve its products. Only submit material "
+            "you are authorized to share. Confirm that the associated Google AI Studio project "
+            "remains on the Free Tier; upgrading the project may cause API usage to be billed."
+        )
+        gemini_acknowledged = st.checkbox(
+            "I am authorized to share this question and its selected evidence with Google, "
+            "and I acknowledge the Free Tier data-use conditions.",
+            key=f"legal_gemini_acknowledged_{matter_id}",
+        )
     with st.form(f"legal_search_form_{matter_id}"):
         query = st.text_input(
             "Question",
@@ -96,7 +133,7 @@ def render_legal_search(st, matter: dict, retrieval_service_factory, answer_gene
             max_chars=2000,
         )
         generate_answer = st.checkbox(
-            "Generate an answer (Phi-4-mini for general questions; deterministic lookup for identifiers)",
+            "Generate an answer",
             value=True,
         )
         submitted = st.form_submit_button("Search and answer", type="primary")
@@ -120,32 +157,67 @@ def render_legal_search(st, matter: dict, retrieval_service_factory, answer_gene
                         st.info("Identifier lookup: hybrid retrieval and cross-encoder reranking were skipped.")
                 answer = None
                 answer_error = None
+                answer_provider_label = None
+
                 if generate_answer:
+                    answer_provider_label = answer_provider
+
                     try:
                         identifier_type = identify_requested_identifier_type(query)
+
                         if identifier_type:
+                            # Identifier queries always use the existing local,
+                            # deterministic implementation. Gemini is never called.
                             identifier_corpus = retrieval.indexed_corpus_for_identifier_lookup()
-                            spinner_text = "Searching all eligible indexed chunks for the requested identifier..."
+                            generator_factory = answer_generator_factory
+                            answer_provider_label = "Deterministic identifier lookup (local)"
+                            spinner_text = (
+                                "Searching all eligible indexed chunks for the requested identifier..."
+                            )
+
+                        elif use_gemini:
+                            identifier_corpus = None
+                            if not gemini_acknowledged:
+                                generator_factory = None
+                                answer_error = (
+                                    "Gemini was selected, but the data-sharing acknowledgement "
+                                    "was not confirmed. No request was sent to Google."
+                                )
+                            else:
+                                generator_factory = gemini_answer_generator_factory
+                                spinner_text = (
+                                    "Generating a source-cited answer with Google Gemini 4 Hydrogen..."
+                                )
+
                         else:
                             identifier_corpus = None
-                            spinner_text = "Generating a source-cited answer with local Phi-4-mini..."
-                        with st.spinner(spinner_text):
-                            generator = answer_generator_factory()
-                            generation_kwargs = {"max_sources": 5}
-                            if identifier_corpus is not None:
-                                generation_kwargs["identifier_corpus"] = identifier_corpus
-                            answer = generator.generate(
-                                query,
-                                result["results"],
-                                matter["workspace_id"],
-                                **generation_kwargs,
+                            generator_factory = answer_generator_factory
+                            spinner_text = (
+                                "Generating a source-cited answer with local Phi-4-mini..."
                             )
+
+                        if generator_factory is not None:
+                            with st.spinner(spinner_text):
+                                generator = generator_factory()
+                                generation_kwargs = {"max_sources": 5}
+
+                                if identifier_corpus is not None:
+                                    generation_kwargs["identifier_corpus"] = identifier_corpus
+
+                                answer = generator.generate(
+                                    query,
+                                    result["results"],
+                                    matter["workspace_id"],
+                                    **generation_kwargs,
+                                )
+
                     except Exception as exc:
                         answer_error = f"{type(exc).__name__}: {exc}"
                 st.session_state[state_key] = {
                     "retrieval": result,
                     "answer": answer,
                     "answer_error": answer_error,
+                    "answer_provider": answer_provider_label,
                 }
             except Exception as exc:
                 st.error(f"Search failed: {type(exc).__name__}: {exc}")
@@ -164,8 +236,12 @@ def render_legal_search(st, matter: dict, retrieval_service_factory, answer_gene
     if state["answer"]:
         _render_answer(st, state["answer"])
     elif state["answer_error"]:
-        st.error(f"Local answer generation failed: {state['answer_error']}")
-        st.info("No cloud fallback was attempted. Retrieved evidence is still available below.")
+        provider_label = state.get("answer_provider") or "Selected provider"
+        st.error(f"Answer generation not completed ({provider_label}): {state['answer_error']}")
+        st.info(
+            "No automatic provider fallback was attempted. "
+            "Retrieved evidence is still available below."
+        )
 
     evidence_heading = (
         "Top hybrid-retrieved passages (preview)"
