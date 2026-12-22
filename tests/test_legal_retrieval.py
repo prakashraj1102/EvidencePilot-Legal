@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from evidencepilot.legal_retrieval import LegalRetrievalService
+from evidencepilot.legal_retrieval import LegalRetrievalService, LegalRetrievalServiceManager
 
 
 class FakeRetriever:
@@ -103,3 +103,82 @@ def test_close_releases_both_components_once():
     assert retriever.closed and reranker.closed
     with pytest.raises(RuntimeError, match="closed"):
         service.search("test")
+
+
+
+class FakeManagedService:
+    def __init__(self, project_root, workspace_id):
+        self.workspace_id = workspace_id
+        self._closed = False
+
+    def close(self):
+        self._closed = True
+
+
+def make_retrieval_manager(monkeypatch, tmp_path):
+    signatures = {}
+    created = []
+
+    def fake_signature(project_root, workspace_id):
+        return signatures.get(workspace_id, "initial")
+
+    def fake_service(project_root, workspace_id):
+        service = FakeManagedService(project_root, workspace_id)
+        created.append(service)
+        return service
+
+    monkeypatch.setattr(
+        "evidencepilot.legal_retrieval.library_index_signature", fake_signature
+    )
+    monkeypatch.setattr(
+        "evidencepilot.legal_retrieval.LegalRetrievalService", fake_service
+    )
+    return LegalRetrievalServiceManager(tmp_path), signatures, created
+
+
+def test_manager_reuses_one_service_and_closes_it_when_matter_changes(monkeypatch, tmp_path):
+    manager, _, created = make_retrieval_manager(monkeypatch, tmp_path)
+
+    with manager.use("matter_a") as first:
+        assert first.workspace_id == "matter_a"
+    with manager.use("matter_a") as reused:
+        assert reused is first
+
+    with manager.use("matter_b") as second:
+        assert second.workspace_id == "matter_b"
+
+    assert first._closed
+    assert len(created) == 2
+    manager.close()
+    assert second._closed
+
+
+def test_manager_closes_retrieval_before_indexing_and_rebuilds_afterward(monkeypatch, tmp_path):
+    manager, _, created = make_retrieval_manager(monkeypatch, tmp_path)
+
+    with manager.use("matter_a") as first:
+        pass
+
+    with manager.indexing():
+        assert first._closed
+
+    with manager.use("matter_a") as refreshed:
+        assert refreshed is not first
+    assert len(created) == 2
+    manager.close()
+
+
+def test_manager_invalidates_retrieval_when_index_signature_changes(monkeypatch, tmp_path):
+    manager, signatures, created = make_retrieval_manager(monkeypatch, tmp_path)
+
+    with manager.use("matter_a") as first:
+        pass
+
+    signatures["matter_a"] = "updated-index-signature"
+    with manager.use("matter_a") as refreshed:
+        assert refreshed is not first
+        assert refreshed.workspace_id == "matter_a"
+
+    assert first._closed
+    assert len(created) == 2
+    manager.close()
