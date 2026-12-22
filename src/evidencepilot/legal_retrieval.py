@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import re
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from threading import RLock
+from typing import Any, Iterator
 
-from .library_retrieval import LibraryHybridRetriever
+from .library_retrieval import LibraryHybridRetriever, library_index_signature
 from .reranking import CrossEncoderReranker
 from .legal_indexing import LEGAL_QDRANT_COLLECTION, LEGAL_QDRANT_PATH
 
@@ -183,3 +185,56 @@ class LegalRetrievalService:
 
     def __exit__(self, exc_type, exc_value, traceback) -> None:
         self.close()
+
+
+class LegalRetrievalServiceManager:
+    """Serialize local Qdrant access and keep one up-to-date matter retriever."""
+
+    def __init__(self, project_root: str | Path) -> None:
+        self.project_root = Path(project_root).expanduser().resolve()
+        self._lock = RLock()
+        self._service: LegalRetrievalService | None = None
+        self._workspace_id: str | None = None
+        self._index_signature: str | None = None
+
+    @contextmanager
+    def use(self, workspace_id: str) -> Iterator[LegalRetrievalService]:
+        """Lease the current matter service for one retrieval operation."""
+        with self._lock:
+            signature = library_index_signature(self.project_root, workspace_id)
+            if self._service is not None and (
+                self._workspace_id != workspace_id
+                or self._index_signature != signature
+                or self._service._closed
+            ):
+                self._close_unlocked()
+
+            if self._service is None:
+                self._service = LegalRetrievalService(self.project_root, workspace_id)
+                self._workspace_id = workspace_id
+                self._index_signature = signature
+
+            try:
+                yield self._service
+            except Exception:
+                self._close_unlocked()
+                raise
+
+    @contextmanager
+    def indexing(self) -> Iterator[None]:
+        """Release retrieval's Qdrant handle while an index update owns storage."""
+        with self._lock:
+            self._close_unlocked()
+            yield
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_unlocked()
+
+    def _close_unlocked(self) -> None:
+        service = self._service
+        self._service = None
+        self._workspace_id = None
+        self._index_signature = None
+        if service is not None:
+            service.close()
