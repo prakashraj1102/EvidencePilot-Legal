@@ -26,7 +26,7 @@ from evidencepilot.legal_chunk_quality import LegalChunkQualityService
 from evidencepilot.legal_indexing import LegalDocumentIndexingService
 from evidencepilot.legal_indexing_ui import render_legal_indexing
 from evidencepilot.legal_quality_ui import render_quality_assessment
-from evidencepilot.legal_retrieval import LegalRetrievalService
+from evidencepilot.legal_retrieval import LegalRetrievalServiceManager
 from evidencepilot.legal_retrieval_ui import render_legal_search
 from evidencepilot.legal_answer_generation import LocalLegalAnswerGenerator
 from evidencepilot.gemini_answer_generation import GeminiLegalAnswerGenerator
@@ -81,8 +81,8 @@ def get_legal_indexing_service(workspace_id: str) -> LegalDocumentIndexingServic
 
 
 @st.cache_resource(show_spinner=False)
-def get_legal_retrieval_service(workspace_id: str) -> LegalRetrievalService:
-    return LegalRetrievalService(PROJECT_ROOT, workspace_id)
+def get_legal_retrieval_manager() -> LegalRetrievalServiceManager:
+    return LegalRetrievalServiceManager(PROJECT_ROOT)
 
 
 @st.cache_resource(show_spinner=False)
@@ -127,7 +127,7 @@ def render_create_matter(registry: MatterRegistry) -> None:
                 st.rerun()
 
 
-def render_documents(matter: dict) -> None:
+def render_documents(matter: dict, retrieval_manager: LegalRetrievalServiceManager) -> None:
     st.subheader("Documents")
     if matter["status"] == "archived":
         st.info("This matter is archived. Reopen it before adding documents.")
@@ -209,14 +209,16 @@ def render_documents(matter: dict) -> None:
         use_container_width=True,
     )
     st.caption("Original PDFs remain unchanged and are stored in this matter workspace.")
-    render_processing(matter, records)
+    render_processing(matter, records, retrieval_manager)
     render_legal_search(
-    st, matter, get_legal_retrieval_service,
-    get_legal_answer_generator, get_gemini_answer_generator,
-)
+        st, matter, retrieval_manager.use,
+        get_legal_answer_generator, get_gemini_answer_generator,
+    )
 
 
-def render_processing(matter: dict, records: list[dict]) -> None:
+def render_processing(
+    matter: dict, records: list[dict], retrieval_manager: LegalRetrievalServiceManager
+) -> None:
     st.divider()
     st.subheader("Extract and prepare documents")
     st.caption(
@@ -323,6 +325,7 @@ def render_processing(matter: dict, records: list[dict]) -> None:
             latest_preparation,
             quality_service,
             get_legal_indexing_service(matter["workspace_id"]),
+            indexing_context_factory=retrieval_manager.indexing,
         )
 
 
@@ -379,7 +382,7 @@ def main() -> None:
         st.rerun()
 
     st.divider()
-    render_documents(matter)
+    render_documents(matter, get_legal_retrieval_manager())
 
 
 if __name__ == "__main__":
