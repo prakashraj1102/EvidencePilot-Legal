@@ -1,11 +1,14 @@
 """Streamlit controls for matter-scoped local legal indexing."""
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 from .legal_indexing import LEGAL_EMBEDDING_MODEL, LEGAL_QDRANT_COLLECTION
 
 
 def render_legal_indexing(
-    st, matter: dict, document_id: str, preparation: dict, quality_service, indexing_service
+    st, matter: dict, document_id: str, preparation: dict, quality_service, indexing_service,
+    indexing_context_factory=None,
 ) -> None:
     st.divider()
     st.subheader("Build local search index")
@@ -64,11 +67,17 @@ def render_legal_indexing(
             with st.spinner(
                 f"Validating chunks, creating local embeddings and updating {LEGAL_QDRANT_COLLECTION}..."
             ):
-                result = indexing_service.index_document(
-                    document_id,
-                    quality_manifest["quality_run_id"],
-                    apply=True,
+                indexing_context = (
+                    indexing_context_factory()
+                    if indexing_context_factory is not None
+                    else nullcontext()
                 )
+                with indexing_context:
+                    result = indexing_service.index_document(
+                        document_id,
+                        quality_manifest["quality_run_id"],
+                        apply=True,
+                    )
         except Exception as exc:
             st.error(f"Indexing failed: {type(exc).__name__}: {exc}")
         else:
