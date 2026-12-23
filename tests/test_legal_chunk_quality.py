@@ -121,7 +121,7 @@ class LegalChunkQualityTests(unittest.TestCase):
 
         def write_jsonl(name, rows):
             (run_dir / name).write_text(
-                "".join(json.dumps(row, ensure_ascii=False) + "\\n" for row in rows),
+                "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
                 encoding="utf-8",
             )
 
@@ -132,7 +132,7 @@ class LegalChunkQualityTests(unittest.TestCase):
         stored_manifest["flagged_chunks_searchable_by_default"] = True
         stored_manifest["outputs"].pop("review_required")
         (run_dir / "assessment_manifest.json").write_text(
-            json.dumps(stored_manifest, ensure_ascii=False, indent=2) + "\\n",
+            json.dumps(stored_manifest, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
 
