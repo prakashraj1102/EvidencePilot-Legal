@@ -13,8 +13,9 @@ def render_legal_indexing(
     st.divider()
     st.subheader("Build local search index")
     st.caption(
-        "Approved-by-policy chunks and flagged chunks that remain searchable are embedded locally. "
-        "Quality warnings are retained in the BM25 corpus and Qdrant payload. Quarantined chunks are excluded."
+        "Auto-cleared chunks and short chunks are eligible by policy. Text-integrity and OCR-confidence "
+        "flags stay out of the index until a reviewer keeps them searchable. Quality warnings are retained in "
+        "the BM25 corpus and Qdrant payload; quarantined chunks are excluded."
     )
 
     try:
