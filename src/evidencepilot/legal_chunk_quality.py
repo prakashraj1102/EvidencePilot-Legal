@@ -11,7 +11,7 @@ from typing import Any
 from evidencepilot.document_review import DocumentChunkReviewService
 
 POLICY_ID = "evidencepilot_legal_chunk_quality"
-POLICY_VERSION = "1.0.0"
+POLICY_VERSION = "1.1.0"
 MIN_SHORT_TOKENS = 20
 MIN_OCR_CONFIDENCE = 0.85
 FLAG_MESSAGES = {
@@ -128,7 +128,7 @@ class LegalChunkQualityService:
             "status": status,
             "flags": flags,
             "quarantine_reasons": quarantine,
-            "indexing_eligible_by_default": status != "quarantined",
+            "indexing_eligible_by_default": status == "auto_cleared",
             "search_warning": "Quality warning: " + " ".join(x["message"] for x in flags) if flags else None,
         }
 
@@ -150,7 +150,7 @@ class LegalChunkQualityService:
         run_id = "quality_" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ") + "_" + uuid.uuid4().hex[:8]
         output = self.quality_root / document["document_id"] / preparation_run_id / run_id
         output.mkdir(parents=True, exist_ok=False)
-        assessments, indexable, quarantined = [], [], []
+        assessments, indexable, review_required, quarantined = [], [], [], []
         for item in source["items"]:
             chunk = dict(item["chunk"])
             assessment = {
@@ -166,17 +166,29 @@ class LegalChunkQualityService:
             }
             assessments.append(assessment)
             chunk["quality_assessment"] = assessment
-            (indexable if assessment["indexing_eligible_by_default"] else quarantined).append(chunk)
+            if assessment["status"] == "auto_cleared":
+                indexable.append(chunk)
+            elif assessment["status"] == "flagged":
+                review_required.append(chunk)
+            else:
+                quarantined.append(chunk)
 
         counts = {status: sum(row["status"] == status for row in assessments)
                   for status in ("auto_cleared", "flagged", "quarantined")}
         outputs = {
             "assessments": "chunk_assessments.jsonl",
             "indexable": "indexable_chunks.jsonl",
+            "review_required": "review_required_chunks.jsonl",
             "quarantined": "quarantined_chunks.jsonl",
             "overrides": "human_overrides.jsonl",
         }
-        for key, rows in (("assessments", assessments), ("indexable", indexable), ("quarantined", quarantined), ("overrides", [])):
+        for key, rows in (
+            ("assessments", assessments),
+            ("indexable", indexable),
+            ("review_required", review_required),
+            ("quarantined", quarantined),
+            ("overrides", []),
+        ):
             _write(output / outputs[key], rows)
         manifest = {
             "schema_version": "1.0", "quality_run_id": run_id,
@@ -187,14 +199,16 @@ class LegalChunkQualityService:
             "preparation_stage_quarantined_chunk_count": len(source["preparation_quarantined"]),
             "policy_config": {"minimum_short_chunk_tokens": MIN_SHORT_TOKENS,
                               "minimum_ocr_confidence": MIN_OCR_CONFIDENCE},
-            "flagged_chunks_searchable_by_default": True,
+            "auto_cleared_chunks_indexable_by_default": True,
+            "flagged_chunks_searchable_by_default": False,
             "quarantined_chunks_searchable_by_default": False,
-            "human_review_required": False, "human_review_is_optional": True,
+            "human_review_scope": "flagged_chunks_only",
             "previous_quality_run_id": previous[0]["quality_run_id"] if previous else None,
             "outputs": outputs,
             "limitations": [
                 "Rules are deterministic structural checks, not legal reasoning or proof of content accuracy.",
-                "Flagged chunks remain index-eligible and must display warnings in search results.",
+                "Flagged chunks are excluded from indexing until a reviewer explicitly keeps them searchable.",
+                "Auto-cleared chunks are eligible by policy; this is not human approval.",
                 "A new assessment creates a new snapshot; previous runs and overrides are preserved.",
             ],
         }
@@ -216,22 +230,51 @@ class LegalChunkQualityService:
         folder, manifest = self._run(quality_run_id)
         if manifest.get("workspace_id") != self.workspace_id or manifest.get("quality_run_id") != quality_run_id:
             raise QualityAssessmentError("Quality run identity does not match this workspace.")
-        names = {"assessments": "chunk_assessments.jsonl", "indexable": "indexable_chunks.jsonl",
-                 "quarantined": "quarantined_chunks.jsonl", "overrides": "human_overrides.jsonl"}
+        names = {
+            "assessments": "chunk_assessments.jsonl",
+            "indexable": "indexable_chunks.jsonl",
+            "quarantined": "quarantined_chunks.jsonl",
+            "overrides": "human_overrides.jsonl",
+        }
         paths = {key: (folder / name).resolve() for key, name in names.items()}
+        outputs = manifest.get("outputs")
+        if not isinstance(outputs, dict):
+            raise QualityAssessmentError("Quality output manifest is invalid.")
+        review_required_name = outputs.get("review_required")
+        if review_required_name is not None:
+            if not isinstance(review_required_name, str) or not review_required_name.strip():
+                raise QualityAssessmentError("Review-required output path is invalid.")
+            paths["review_required"] = (folder / review_required_name).resolve()
         if any(not path.is_relative_to(folder.resolve()) or not path.is_file() for path in paths.values()):
             raise QualityAssessmentError("A quality output is missing or outside its run folder.")
-        assessments, indexable, quarantined, overrides = (_read_jsonl(paths[key]) for key in names)
-        ids = [row.get("chunk_id") for row in indexable + quarantined]
+        assessments, indexable, quarantined, overrides = (
+            _read_jsonl(paths[key]) for key in names
+        )
+        review_required = (
+            _read_jsonl(paths["review_required"]) if "review_required" in paths else []
+        )
+        ids = [row.get("chunk_id") for row in indexable + review_required + quarantined]
         by_id = {row["chunk_id"]: row for row in assessments}
         if (len(assessments) != manifest["chunk_count"] or len(by_id) != len(assessments)
                 or len(ids) != len(set(ids)) or set(ids) != set(by_id)):
             raise QualityAssessmentError("Quality outputs do not cover every assessed chunk exactly once.")
         indexable_ids = {row["chunk_id"] for row in indexable}
+        review_required_ids = {row["chunk_id"] for row in review_required}
         quarantined_ids = {row["chunk_id"] for row in quarantined}
-        if (any(by_id[item]["status"] == "quarantined" for item in indexable_ids)
-                or any(by_id[item]["status"] != "quarantined" for item in quarantined_ids)):
-            raise QualityAssessmentError("Chunk quality status does not match its output category.")
+        if (
+            any(not by_id[item]["indexing_eligible_by_default"] for item in indexable_ids)
+            or any(
+                by_id[item]["status"] != "flagged"
+                or by_id[item]["indexing_eligible_by_default"]
+                for item in review_required_ids
+            )
+            or any(
+                by_id[item]["status"] != "quarantined"
+                or by_id[item]["indexing_eligible_by_default"]
+                for item in quarantined_ids
+            )
+        ):
+            raise QualityAssessmentError("Quality output records do not match their assessment category.")
 
         latest_overrides = {}
         for event in overrides:
@@ -252,7 +295,7 @@ class LegalChunkQualityService:
             raise QualityAssessmentError("Assessment or override chunk IDs do not match the prepared source.")
 
         items = []
-        for chunk in indexable + quarantined:
+        for chunk in indexable + review_required + quarantined:
             chunk_id = chunk["chunk_id"]
             assessment, override = by_id[chunk_id], latest_overrides.get(chunk_id)
             if (chunk.get("source_sha256") != manifest["source_sha256"]
@@ -276,7 +319,7 @@ class LegalChunkQualityService:
         bundle = self.get_assessment_bundle(quality_run_id)
         item = next((row for row in bundle["items"] if row["chunk"]["chunk_id"] == chunk_id), None)
         if item is None or item["assessment"]["status"] != "flagged":
-            raise ValueError("Optional human review is available only for flagged chunks.")
+            raise ValueError("Human review decisions are available only for flagged chunks.")
         event = {
             "event_id": uuid.uuid4().hex, "workspace_id": self.workspace_id,
             "document_id": bundle["manifest"]["document_id"],

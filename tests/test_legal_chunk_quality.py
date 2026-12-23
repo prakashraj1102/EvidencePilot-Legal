@@ -73,16 +73,86 @@ class LegalChunkQualityTests(unittest.TestCase):
         self.assertEqual(manifest["counts"], {
             "auto_cleared": 1, "flagged": 3, "quarantined": 1
         })
+        self.assertEqual(manifest["policy_version"], "1.1.0")
 
-    def test_flagged_chunks_are_indexable_by_default_with_warning(self):
+    def test_flagged_chunks_are_held_out_by_default_with_warning(self):
         manifest = self.service.assess_preparation("prep_001")
         bundle = self.service.get_assessment_bundle(manifest["quality_run_id"])
         indexable = self.service.get_indexable_chunks(manifest["quality_run_id"])
-        self.assertEqual(len(indexable), 4)
-        flagged = next(row for row in indexable if row["chunk_id"] == "chunk_short")
-        self.assertEqual(flagged["quality_assessment"]["status"], "flagged")
-        self.assertIn("Quality warning:", flagged["quality_assessment"]["search_warning"])
-        self.assertTrue(bundle["manifest"]["flagged_chunks_searchable_by_default"])
+        self.assertEqual(len(indexable), 1)
+        self.assertEqual({row["chunk_id"] for row in indexable}, {"chunk_ok"})
+        flagged = next(row for row in bundle["items"] if row["chunk"]["chunk_id"] == "chunk_short")
+        self.assertEqual(flagged["assessment"]["status"], "flagged")
+        self.assertFalse(flagged["effective_indexing_eligible"])
+        self.assertIn("Quality warning:", flagged["assessment"]["search_warning"])
+        self.assertFalse(bundle["manifest"]["flagged_chunks_searchable_by_default"])
+        self.assertEqual(bundle["manifest"]["human_review_scope"], "flagged_chunks_only")
+        run_dir, _ = self.service._run(manifest["quality_run_id"])
+        review_required = (run_dir / manifest["outputs"]["review_required"]).read_text(encoding="utf-8")
+        quarantined = (run_dir / manifest["outputs"]["quarantined"]).read_text(encoding="utf-8")
+        self.assertIn('"chunk_id": "chunk_short"', review_required)
+        self.assertNotIn('"chunk_id": "chunk_short"', quarantined)
+        self.assertIn('"chunk_id": "chunk_bad"', quarantined)
+
+    def test_reads_legacy_quality_snapshot_and_creates_new_policy_run(self):
+        old_manifest = self.service.assess_preparation("prep_001")
+        run_dir, stored_manifest = self.service._run(old_manifest["quality_run_id"])
+        outputs = stored_manifest["outputs"]
+
+        def read_jsonl(name):
+            return [
+                json.loads(line)
+                for line in (run_dir / name).read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            ]
+
+        assessments = read_jsonl(outputs["assessments"])
+        indexable = read_jsonl(outputs["indexable"])
+        review_required = read_jsonl(outputs["review_required"])
+        flagged_ids = {
+            row["chunk_id"] for row in assessments if row["status"] == "flagged"
+        }
+        for row in assessments:
+            if row["chunk_id"] in flagged_ids:
+                row["indexing_eligible_by_default"] = True
+        for row in review_required:
+            row["quality_assessment"]["indexing_eligible_by_default"] = True
+        indexable.extend(review_required)
+
+        def write_jsonl(name, rows):
+            (run_dir / name).write_text(
+                "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
+                encoding="utf-8",
+            )
+
+        write_jsonl(outputs["assessments"], assessments)
+        write_jsonl(outputs["indexable"], indexable)
+        (run_dir / outputs["review_required"]).unlink()
+        stored_manifest["policy_version"] = "1.0.0"
+        stored_manifest["flagged_chunks_searchable_by_default"] = True
+        stored_manifest["outputs"].pop("review_required")
+        (run_dir / "assessment_manifest.json").write_text(
+            json.dumps(stored_manifest, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+
+        legacy_bundle = self.service.get_assessment_bundle(old_manifest["quality_run_id"])
+        self.assertTrue(all(
+            row["effective_indexing_eligible"]
+            for row in legacy_bundle["items"]
+            if row["assessment"]["status"] == "flagged"
+        ))
+
+        current_manifest = self.service.assess_preparation("prep_001")
+        self.assertNotEqual(current_manifest["quality_run_id"], old_manifest["quality_run_id"])
+        self.assertEqual(current_manifest["policy_version"], "1.1.0")
+        self.assertEqual(current_manifest["previous_quality_run_id"], old_manifest["quality_run_id"])
+        current_bundle = self.service.get_assessment_bundle(current_manifest["quality_run_id"])
+        self.assertTrue(all(
+            not row["effective_indexing_eligible"]
+            for row in current_bundle["items"]
+            if row["assessment"]["status"] == "flagged"
+        ))
 
     def test_quarantined_chunks_are_excluded(self):
         manifest = self.service.assess_preparation("prep_001")

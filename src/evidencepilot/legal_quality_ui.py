@@ -1,4 +1,4 @@
-"""Streamlit view for automated chunk quality assessment and optional review."""
+"""Streamlit view for automated quality assessment and review of flagged chunks."""
 from __future__ import annotations
 
 
@@ -10,8 +10,8 @@ def _render_flagged_chunk(st, service, bundle: dict, item: dict) -> None:
     page = chunk.get("page_number_physical", chunk.get("page_start", "Unknown"))
     label = (
         "Quarantined by reviewer" if override and override["decision"] == "quarantine"
-        else "Kept searchable with warning" if override
-        else "Searchable with warning"
+        else "Kept searchable with warning" if override and override["decision"] == "keep_searchable"
+        else "Awaiting review · not indexed"
     )
 
     with st.expander(f"{chunk_id} · Page {page} · {label}"):
@@ -36,7 +36,7 @@ def _render_flagged_chunk(st, service, bundle: dict, item: dict) -> None:
         with st.form(f"quality_review_{bundle['manifest']['quality_run_id']}_{chunk_id}"):
             choices = ["no_change", "keep_searchable", "quarantine"]
             action = st.selectbox(
-                "Optional review action",
+                "Review decision",
                 choices,
                 format_func={
                     "no_change": "No change",
@@ -49,7 +49,7 @@ def _render_flagged_chunk(st, service, bundle: dict, item: dict) -> None:
                 "Reviewer note (optional)",
                 key=f"quality_note_{bundle['manifest']['quality_run_id']}_{chunk_id}",
             )
-            submitted = st.form_submit_button("Save optional review")
+            submitted = st.form_submit_button("Save review decision")
 
         if submitted and action != "no_change":
             try:
@@ -68,8 +68,9 @@ def render_quality_assessment(st, service, preparation: dict) -> None:
     st.divider()
     st.subheader("Automated quality assessment")
     st.caption(
-        "Quality checks are deterministic and run locally. Flagged chunks remain searchable "
-        "with a warning unless a reviewer quarantines them. Human review is optional."
+        "Quality checks are deterministic and run locally. Auto-cleared chunks are eligible "
+        "by policy. Flagged chunks are held out of the index until a reviewer chooses "
+        "Keep searchable or Quarantine."
     )
 
     prep_id = preparation["preparation_run_id"]
@@ -135,10 +136,10 @@ def render_quality_assessment(st, service, preparation: dict) -> None:
             st.rerun()
 
     if pending:
-        st.markdown("#### Flagged chunks awaiting optional review")
+        st.markdown("#### Flagged chunks awaiting review")
         st.warning(
-            f"{len(pending)} flagged chunk(s) are currently searchable with a warning. "
-            "Review is optional; quarantine only when the content is unsuitable."
+            f"{len(pending)} flagged chunk(s) are excluded from indexing until a reviewer "
+            "explicitly chooses Keep searchable or Quarantine."
         )
         for item in pending:
             _render_flagged_chunk(st, service, bundle, item)
@@ -196,6 +197,6 @@ def render_quality_assessment(st, service, preparation: dict) -> None:
 
     st.info(
         f"Currently eligible for indexing: {eligible}. "
-        "Auto-cleared chunks and flagged chunks without a quarantine override are eligible. "
-        "Actual search availability starts after indexing is implemented."
+        "Auto-cleared chunks are eligible automatically. Flagged chunks become eligible "
+        "only after an explicit Keep searchable decision; quarantined chunks remain excluded."
     )

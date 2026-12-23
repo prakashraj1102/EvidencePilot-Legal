@@ -17,22 +17,30 @@ class FakeQualityService:
     def __init__(self, root: Path, workspace_id: str = "matter_1"):
         self.workspace_id = workspace_id
         self.review_service = FakeReviewService(root, workspace_id)
-        self.overrides = [{
-            "event_id": "override-4", "chunk_id": "flagged_quarantine",
-            "decision": "quarantine", "notes": "This fragment is not useful.",
-            "reviewer": "reviewer_1", "decided_at_utc": "2026-12-17T00:00:00Z",
-        }]
+        self.overrides = [
+            {
+                "event_id": "override-3", "chunk_id": "flagged_searchable",
+                "decision": "keep_searchable", "notes": "Source page inspected.",
+                "reviewer": "reviewer_1", "decided_at_utc": "2026-12-17T00:00:00Z",
+            },
+            {
+                "event_id": "override-4", "chunk_id": "flagged_quarantine",
+                "decision": "quarantine", "notes": "This fragment is not useful.",
+                "reviewer": "reviewer_1", "decided_at_utc": "2026-12-17T00:01:00Z",
+            },
+        ]
         self.items = [
             make_item("clean", "auto_cleared", True),
-            make_item("flagged_searchable", "flagged", True),
+            make_item("flagged_searchable", "flagged", True, self.overrides[0]),
+            make_item("flagged_pending", "flagged", False),
             make_item("policy_quarantine", "quarantined", False),
-            make_item("flagged_quarantine", "flagged", False, self.overrides[0]),
+            make_item("flagged_quarantine", "flagged", False, self.overrides[1]),
         ]
         self.manifest = {
             "quality_run_id": "quality_001", "workspace_id": workspace_id,
             "document_id": "doc_001", "source_sha256": "a" * 64,
             "preparation_run_id": "prep_001", "policy_id": "evidencepilot_legal_chunk_quality",
-            "policy_version": "1.0.0", "status": "completed",
+            "policy_version": "1.1.0", "status": "completed",
             "chunk_count": len(self.items),
         }
 
@@ -43,7 +51,7 @@ class FakeQualityService:
             "manifest": self.manifest,
             "items": self.items,
             "overrides": list(self.overrides),
-            "counts": {"auto_cleared": 1, "flagged": 2, "quarantined": 1},
+            "counts": {"auto_cleared": 1, "flagged": 3, "quarantined": 1},
         }
 
 
@@ -61,7 +69,7 @@ def make_item(chunk_id: str, status: str, eligible: bool, override=None):
             "chunk_id": chunk_id, "quality_run_id": "quality_001",
             "status": status, "flags": flags, "quarantine_reasons": reasons,
             "search_warning": "Quality warning: short chunk." if flags else None,
-            "indexing_eligible_by_default": status != "quarantined",
+            "indexing_eligible_by_default": status == "auto_cleared",
         },
         "human_override": override,
         "effective_indexing_eligible": eligible,
@@ -78,7 +86,7 @@ class FakeReviewService:
         self.reviews_root.mkdir(parents=True, exist_ok=True)
         self.items = [
             {"chunk": {"chunk_id": chunk_id}, "current_decision": "pending", "current_review": None}
-            for chunk_id in ("clean", "flagged_searchable", "policy_quarantine", "flagged_quarantine")
+            for chunk_id in ("clean", "flagged_searchable", "flagged_pending", "policy_quarantine", "flagged_quarantine")
         ]
         self.events = []
         self.snapshots = []
@@ -173,21 +181,23 @@ class LegalIndexingTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def test_bridge_approves_auto_and_flagged_chunks_but_quarantines_excluded_chunks(self):
+    def test_bridge_approves_clean_and_explicitly_kept_flagged_chunks(self):
         result = self.service.prepare_review_snapshot("doc_001", "quality_001")
         decisions = {event["chunk_id"]: event for event in self.quality.review_service.events}
         self.assertEqual(result["eligible_chunk_count"], 2)
-        self.assertEqual(result["quarantined_chunk_count"], 2)
+        self.assertEqual(result["quarantined_chunk_count"], 3)
         self.assertEqual(decisions["clean"]["decision"], "approved")
         self.assertEqual(decisions["flagged_searchable"]["decision"], "approved")
+        self.assertEqual(decisions["flagged_pending"]["decision"], "quarantined")
+        self.assertEqual(decisions["flagged_pending"]["reason_code"], "other")
+        self.assertIn("pending explicit human review", decisions["flagged_pending"]["notes"])
         self.assertEqual(decisions["policy_quarantine"]["decision"], "quarantined")
         self.assertEqual(decisions["flagged_quarantine"]["decision"], "quarantined")
         self.assertEqual(decisions["flagged_quarantine"]["reason_code"], "other")
         self.assertEqual(self.quality.review_service.finalize_calls[0]["review_mode"], "automatic")
-        self.assertEqual(
-            self.quality.review_service.finalize_calls[0]["metadata"]["flagged_searchable"]["quality_assessment"]["status"],
-            "flagged",
-        )
+        metadata = self.quality.review_service.finalize_calls[0]["metadata"]
+        self.assertEqual(metadata["flagged_searchable"]["quality_assessment"]["status"], "flagged")
+        self.assertFalse(metadata["flagged_pending"]["quality_assessment"]["effective_indexing_eligible"])
 
     def test_same_quality_state_reuses_automatic_review_snapshot(self):
         first = self.service.prepare_review_snapshot("doc_001", "quality_001")

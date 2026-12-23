@@ -272,8 +272,9 @@ def render_processing(
             for warning in result["warnings"]:
                 st.warning(warning)
             st.info(
-                "Prepared chunks receive automated quality assessment. Eligible chunks can be "
-                "indexed locally; flagged chunks remain searchable with a warning unless quarantined."
+                "Prepared chunks receive automated quality assessment. Auto-cleared chunks are "
+                "eligible for indexing; flagged chunks stay out of search until a reviewer explicitly "
+                "keeps them searchable or quarantines them."
             )
 
     runs = processor.list_runs(selected_document_id)

@@ -12,8 +12,8 @@ EvidencePilot Legal organizes legal PDFs by matter, prepares source-traceable pa
 - **PDF registration:** validate uploaded PDFs, enforce the 50 MB per-file limit in the current UI, and preserve the original uploaded file unchanged.
 - **Document extraction:** use Docling by default, with a PyMuPDF extraction worker retained as an alternative. Extracted content retains physical-page provenance.
 - **Legal-aware preparation:** create structure-aware chunks, preserving source offsets and table relationships such as headers, rows, and cells.
-- **Quality controls:** assess prepared chunks, surface warnings, and support human review. Chunks can be approved or quarantined before they become eligible for indexing.
-- **Matter-scoped indexing:** index eligible approved content in local Qdrant and maintain BM25 retrieval data.
+- **Quality controls:** assess prepared chunks deterministically. Auto-cleared chunks are eligible by policy; flagged chunks remain out of the index until a reviewer explicitly keeps them searchable or quarantines them. Hard-quarantined chunks are excluded.
+- **Matter-scoped indexing:** index auto-cleared content and flagged content explicitly kept searchable, using local Qdrant and BM25 retrieval data.
 - **Hybrid retrieval:** combine dense retrieval and BM25 using Reciprocal Rank Fusion (RRF), followed by cross-encoder reranking.
 - **Identifier lookup:** use a deterministic document-wide lookup path for supported identifier queries, with identifier-type checks intended to avoid confusing different reference types.
 - **Dual answer providers:** use offline/local Phi-4-mini through Ollama or optionally select online Gemini for cloud-based answer generation.
@@ -30,8 +30,8 @@ The application has two main workflows: document ingestion and question answerin
 2. Register a PDF in that matter's workspace.
 3. Extract text and structure using the configured parser.
 4. Prepare source-linked legal chunks and assess their quality.
-5. Review the chunks; approve or quarantine them.
-6. Index only eligible approved content for that matter.
+5. Review flagged chunks. Choose **Keep searchable** or **Quarantine**; unresolved flagged chunks stay out of the index.
+6. Index auto-cleared chunks and flagged chunks explicitly kept searchable for that matter.
 
 ### Question answering at a glance
 
