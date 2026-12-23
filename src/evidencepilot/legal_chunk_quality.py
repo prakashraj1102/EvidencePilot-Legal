@@ -167,7 +167,10 @@ class LegalChunkQualityService:
             "extraction_verification": extraction_verification,
             "quarantine_reasons": quarantine,
             "indexing_eligible_by_default": status == "auto_cleared",
-            "search_warning": " ".join(warning_parts) if warning_parts else None,
+            "search_warning": (
+                "Quality warning: " + " ".join(warning_parts)
+                if warning_parts else None
+            ),
         }
 
     def list_assessments(self, document_id: str, preparation_run_id: str) -> list[dict[str, Any]]:
