@@ -78,8 +78,9 @@ def render_quality_assessment(st, service, preparation: dict) -> None:
     st.subheader("Automated quality assessment")
     st.caption(
         "Quality checks are deterministic and run locally. Auto-cleared chunks are eligible "
-        "by policy. Flagged chunks are held out of the index until a reviewer chooses "
-        "Keep searchable or Quarantine."
+        "by policy. Blocking page-level extraction findings also flag affected chunks. "
+        "Flagged chunks are held out until a reviewer chooses Keep searchable or Quarantine; "
+        "visual-only extraction findings remain warnings."
     )
 
     prep_id = preparation["preparation_run_id"]
