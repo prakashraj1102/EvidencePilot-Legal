@@ -22,6 +22,15 @@ def _render_flagged_chunk(st, service, bundle: dict, item: dict) -> None:
         st.text(chunk.get("text", ""))
         for flag in assessment["flags"]:
             st.warning(flag["message"])
+        for warning in assessment.get("extraction_warnings", []):
+            st.warning(warning)
+        reference_render = item.get("pymupdf_reference_render")
+        if reference_render:
+            st.image(
+                reference_render,
+                caption="Independent PyMuPDF reference render of this original PDF page.",
+                use_container_width=True,
+            )
         with st.expander("Original page context"):
             st.text(item["source_page_excerpt"])
 
@@ -166,6 +175,16 @@ def render_quality_assessment(st, service, preparation: dict) -> None:
                     f"{chunk.get('token_count_exact', 'Unknown')} tokens**"
                 )
                 st.text(chunk.get("text", ""))
+                assessment = row["assessment"]
+                if assessment.get("search_warning"):
+                    st.warning(assessment["search_warning"])
+                reference_render = row.get("pymupdf_reference_render")
+                if reference_render:
+                    st.image(
+                        reference_render,
+                        caption="Independent PyMuPDF reference render of this original PDF page.",
+                        use_container_width=True,
+                    )
                 with st.expander(f"Original page context · {chunk['chunk_id']}"):
                     st.text(item["source_page_excerpt"])
 
