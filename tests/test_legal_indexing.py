@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import closing
+
 import json
 import sys
 import tempfile
@@ -398,6 +400,136 @@ class LegalIndexingTests(unittest.TestCase):
             self.service.get_indexing_status("doc_001", "quality_001")["state"],
             "excluded",
         )
+
+
+    def test_zero_eligible_exclusion_cleans_partial_points_with_real_local_qdrant(self):
+        from qdrant_client import QdrantClient, models
+
+        class RealQdrantExclusionIndexer(FakeIndexer):
+            def __init__(self, root):
+                super().__init__(root)
+                self.qdrant_path = root / "data" / "qdrant_real_exclusion"
+                self.qdrant_path.mkdir(parents=True, exist_ok=True)
+
+            def _load_qdrant(self):
+                return QdrantClient(path=str(self.qdrant_path)), models
+
+            def _scroll_document_points(self, client):
+                points = []
+                offset = None
+                while True:
+                    batch, offset = client.scroll(
+                        collection_name=self.collection_name,
+                        limit=256,
+                        offset=offset,
+                        with_payload=True,
+                        with_vectors=False,
+                    )
+                    points.extend(batch)
+                    if offset is None:
+                        return points
+
+        indexer = RealQdrantExclusionIndexer(self.root)
+        collection = self.service.collection_name
+        indexer.collection_name = collection
+        self.indexer = indexer
+        self.service.indexer = indexer
+
+        partial_id = "11111111-1111-4111-8111-111111111111"
+
+        # Seed a real partial point from a failed first indexing attempt.
+        with closing(QdrantClient(path=str(indexer.qdrant_path))) as client:
+            client.create_collection(
+                collection_name=collection,
+                vectors_config=models.VectorParams(
+                    size=4,
+                    distance=models.Distance.COSINE,
+                ),
+            )
+            client.upsert(
+                collection_name=collection,
+                points=[
+                    models.PointStruct(
+                        id=partial_id,
+                        vector=[1.0, 0.0, 0.0, 0.0],
+                        payload={
+                            "workspace_id": "matter_1",
+                            "document_id": "doc_001",
+                            "chunk_id": "partial_chunk",
+                        },
+                    ),
+                    models.PointStruct(
+                        id="22222222-2222-4222-8222-222222222222",
+                        vector=[0.0, 1.0, 0.0, 0.0],
+                        payload={
+                            "workspace_id": "matter_1",
+                            "document_id": "another_document",
+                            "chunk_id": "preserve_other_document",
+                        },
+                    ),
+                    models.PointStruct(
+                        id="33333333-3333-4333-8333-333333333333",
+                        vector=[0.0, 0.0, 1.0, 0.0],
+                        payload={
+                            "workspace_id": "another_matter",
+                            "document_id": "doc_001",
+                            "chunk_id": "preserve_other_matter",
+                        },
+                    ),
+                ],
+                wait=True,
+            )
+
+        indexer.index_runs = [{
+            "index_run_id": "failed_first_attempt",
+            "document_id": "doc_001",
+            "qdrant_collection": collection,
+            "status": "failed",
+            "started_at_utc": "2026-12-23T10:02:00+00:00",
+            "error_type": "RuntimeError",
+            "error_message": "Partial Qdrant write before first completion.",
+        }]
+
+        # The current assessment makes every chunk ineligible.
+        for item in self.quality.items:
+            item["effective_indexing_eligible"] = False
+
+        result = self.service.index_document(
+            "doc_001", "quality_001", apply=True
+        )
+
+        self.assertEqual(
+            result["status"], "PASS_EXCLUDED_ZERO_ELIGIBLE_CHUNKS"
+        )
+        self.assertEqual(result["stale_points_removed"], 1)
+
+        # Reopen the actual database and verify that no document points remain.
+        with closing(QdrantClient(path=str(indexer.qdrant_path))) as observer:
+            remaining, _ = observer.scroll(
+                collection_name=collection,
+                limit=10,
+                with_payload=True,
+                with_vectors=False,
+            )
+            remaining_payloads = {
+                (
+                    point.payload["workspace_id"],
+                    point.payload["document_id"],
+                    point.payload["chunk_id"],
+                )
+                for point in remaining
+            }
+            self.assertEqual(remaining_payloads, {
+                ("matter_1", "another_document", "preserve_other_document"),
+                ("another_matter", "doc_001", "preserve_other_matter"),
+            })
+            self.assertEqual(observer.count(collection, exact=True).count, 2)
+
+        marker = indexer.indexes_root / "doc_001" / "index_exclusion.json"
+        self.assertTrue(marker.is_file())
+
+        status = self.service.get_indexing_status("doc_001", "quality_001")
+        self.assertEqual(status["state"], "excluded")
 
     def test_new_human_override_invalidates_zero_eligible_exclusion_state(self):
         for item in self.quality.items:
