@@ -114,6 +114,13 @@ class LegalChunkQualityTests(unittest.TestCase):
             {row["chunk_id"] for row in self.service.get_indexable_chunks(run_id)},
         )
 
+    def test_high_risk_chunk_cannot_be_kept_without_a_reviewer_note(self):
+        manifest = self.service.assess_preparation("prep_001")
+        with self.assertRaisesRegex(ValueError, "Add a reviewer note"):
+            self.service.record_human_decision(
+                manifest["quality_run_id"], "chunk_corrupt", "keep_searchable"
+            )
+
     def test_quarantined_chunks_are_excluded(self):
         manifest = self.service.assess_preparation("prep_001")
         indexable = self.service.get_indexable_chunks(manifest["quality_run_id"])
