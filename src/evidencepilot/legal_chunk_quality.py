@@ -11,13 +11,20 @@ from typing import Any
 from evidencepilot.document_review import DocumentChunkReviewService
 
 POLICY_ID = "evidencepilot_legal_chunk_quality"
-POLICY_VERSION = "1.1.0"
+POLICY_VERSION = "1.2.0"
 MIN_SHORT_TOKENS = 20
 MIN_OCR_CONFIDENCE = 0.85
 FLAG_MESSAGES = {
     "short_chunk": "Short chunk retained; it may contain an important fact or legal reference.",
     "replacement_character": "Text contains a Unicode replacement character.",
     "control_character": "Text contains an unusual control character.",
+    "extraction_blocking_review": (
+        "Independent PDF cross-check found a blocking issue on this page. "
+        "Inspect the original page and reference render before allowing this chunk into search."
+    ),
+    "extraction_verification_unknown": (
+        "Page extraction-verification severity is missing or unrecognized; manual review is required."
+    ),
     "low_ocr_confidence": "OCR confidence is below 85%.",
     "ocr_confidence_unavailable": "OCR was used but confidence metadata is unavailable.",
 }
@@ -88,16 +95,42 @@ class LegalChunkQualityService:
         self.quality_root = self.review_service.workspace_root / "quality_assessments"
 
     @staticmethod
-    def assess_chunk(chunk: dict[str, Any]) -> dict[str, Any]:
+    def assess_chunk(
+        chunk: dict[str, Any],
+        extraction_verification: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         text = str(chunk.get("text") or "")
         try:
             tokens = int(chunk.get("token_count_exact", 0))
         except (TypeError, ValueError):
             tokens = 0
 
-        flags, quarantine = [], []
+        flags, quarantine, extraction_warnings = [], [], []
         add_flag = lambda code: flags.append({"code": code, "message": FLAG_MESSAGES[code]})
         add_quarantine = lambda code: quarantine.append({"code": code, "message": QUARANTINE_MESSAGES[code]})
+
+        if extraction_verification is not None:
+            if not isinstance(extraction_verification, dict):
+                add_flag("extraction_verification_unknown")
+                extraction_verification = {
+                    "severity": "unknown",
+                    "flags": ["invalid_verification_metadata"],
+                }
+            else:
+                severity = str(extraction_verification.get("severity") or "").casefold()
+                if severity == "blocking_review":
+                    add_flag("extraction_blocking_review")
+                elif severity == "visual_review":
+                    details = ", ".join(
+                        str(value) for value in extraction_verification.get("flags", [])
+                    )
+                    extraction_warnings.append(
+                        "Independent PDF cross-check recommends visual inspection of this page"
+                        + (f" ({details})" if details else "")
+                        + ". This advisory does not block indexing by itself."
+                    )
+                elif severity != "no_threshold_alert":
+                    add_flag("extraction_verification_unknown")
 
         if not text.strip() or not any(char.isalnum() for char in text):
             add_quarantine("no_readable_content")
@@ -124,12 +157,15 @@ class LegalChunkQualityService:
                 add_flag("low_ocr_confidence")
 
         status = "quarantined" if quarantine else "flagged" if flags else "auto_cleared"
+        warning_parts = [row["message"] for row in flags] + extraction_warnings
         return {
             "status": status,
             "flags": flags,
+            "extraction_warnings": extraction_warnings,
+            "extraction_verification": extraction_verification,
             "quarantine_reasons": quarantine,
             "indexing_eligible_by_default": status == "auto_cleared",
-            "search_warning": "Quality warning: " + " ".join(x["message"] for x in flags) if flags else None,
+            "search_warning": " ".join(warning_parts) if warning_parts else None,
         }
 
     def list_assessments(self, document_id: str, preparation_run_id: str) -> list[dict[str, Any]]:
@@ -162,7 +198,8 @@ class LegalChunkQualityService:
                 "policy_id": POLICY_ID,
                 "policy_version": POLICY_VERSION,
                 "assessed_at_utc": created,
-                **self.assess_chunk(chunk),
+                "pymupdf_reference_render": item.get("pymupdf_reference_render"),
+                **self.assess_chunk(chunk, item.get("extraction_verification")),
             }
             assessments.append(assessment)
             chunk["quality_assessment"] = assessment
@@ -197,8 +234,15 @@ class LegalChunkQualityService:
             "policy_id": POLICY_ID, "policy_version": POLICY_VERSION, "created_at_utc": created,
             "status": "completed", "chunk_count": len(assessments), "counts": counts,
             "preparation_stage_quarantined_chunk_count": len(source["preparation_quarantined"]),
-            "policy_config": {"minimum_short_chunk_tokens": MIN_SHORT_TOKENS,
-                              "minimum_ocr_confidence": MIN_OCR_CONFIDENCE},
+            "policy_config": {
+                "minimum_short_chunk_tokens": MIN_SHORT_TOKENS,
+                "minimum_ocr_confidence": MIN_OCR_CONFIDENCE,
+                "extraction_verification": {
+                    "blocking_severity": "blocking_review",
+                    "advisory_severity": "visual_review",
+                    "unknown_severity_requires_review": True,
+                },
+            },
             "auto_cleared_chunks_indexable_by_default": True,
             "flagged_chunks_searchable_by_default": False,
             "quarantined_chunks_searchable_by_default": False,
@@ -207,7 +251,9 @@ class LegalChunkQualityService:
             "outputs": outputs,
             "limitations": [
                 "Rules are deterministic structural checks, not legal reasoning or proof of content accuracy.",
-                "Flagged chunks are excluded from indexing until a reviewer explicitly keeps them searchable.",
+                "Chunks on pages with blocking extraction-verification findings are flagged and held out until a reviewer explicitly keeps them searchable.",
+                "Visual-review extraction findings are attached as non-blocking warnings.",
+                "Missing or unrecognized page-verification severity is treated as requiring review.",
                 "Auto-cleared chunks are eligible by policy; this is not human approval.",
                 "A new assessment creates a new snapshot; previous runs and overrides are preserved.",
             ],
@@ -304,6 +350,8 @@ class LegalChunkQualityService:
             items.append({
                 "chunk": chunk, "assessment": assessment,
                 "source_page_excerpt": source_by_id[chunk_id]["source_page_excerpt"],
+                "extraction_verification": assessment.get("extraction_verification"),
+                "pymupdf_reference_render": assessment.get("pymupdf_reference_render"),
                 "human_override": override,
                 "effective_indexing_eligible": (
                     override["decision"] == "keep_searchable" if override else assessment["indexing_eligible_by_default"]
