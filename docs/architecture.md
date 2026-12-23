@@ -134,11 +134,15 @@ flowchart TD
 | Document preparation worker | Converts extracted structure into prepared chunks with source references. |
 | Chunk quality service | Combines deterministic chunk checks with page-level extraction severity: blocking findings require review; visual-only findings remain warnings. |
 | Review workflow | Requires an explicit human decision for flagged chunks: keep searchable with a warning, or quarantine. |
-| Legal indexing service | Adds auto-cleared chunks and flagged chunks explicitly kept searchable to matter-scoped retrieval stores. |
+| Legal indexing service | Adds eligible chunks to matter-scoped retrieval stores, verifies Qdrant and persists an active BM25 snapshot. Failed/interrupted attempts remain auditable and require reconciliation before the index is considered current. |
 
 ### Provenance and review boundary
 
 The design preserves links from indexed chunks back to their source document and physical PDF page, along with source offsets and table structure where available. For Docling runs, the independent PyMuPDF cross-check is attached to each physical page and inherited by every chunk on that page. A blocking page finding makes those chunks flagged and holds them out of the index until a reviewer explicitly keeps them searchable or quarantines them. A visual-review finding that is not blocking adds a warning but does not by itself prevent an otherwise auto-cleared chunk from indexing. Missing or unrecognized verification severity is treated as requiring review. Automatically quarantined chunks remain excluded.
+
+### Index update and recovery
+
+An index run is recorded as running before Qdrant is changed, then marked completed only after point-set verification, a dense-search smoke test, and publication of the BM25 source/token manifest. Exceptions are recorded as failed; a process that stops abruptly can leave a run marked running. A partial Qdrant update can temporarily differ from the last completed BM25 snapshot. Retrieval validates the Qdrant point set and payload against the active corpus and fails closed rather than knowingly serving a mixed index. The indexing screen surfaces a newer failed/running attempt as recovery required. Re-running the current eligibility snapshot is the recovery operation: deterministic point IDs allow upsert to converge, stale document points are removed after upsert, and the full point set is verified before the new run is marked complete. When no chunks are eligible, exclusion reconciliation removes any remaining document points—even partial points from a failed first attempt with no completed run—then writes a marker that removes older BM25 snapshots from the active corpus.
 
 ## 4. Question-answering workflow
 

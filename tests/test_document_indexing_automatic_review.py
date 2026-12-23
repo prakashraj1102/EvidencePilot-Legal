@@ -73,6 +73,7 @@ class FakeQdrant:
     def __init__(self, path=None):
         self.collections = {}
         self.closed = False
+        self.fail_after_upsert_points = None
 
     def collection_exists(self, name):
         return name in self.collections
@@ -96,8 +97,11 @@ class FakeQdrant:
 
     def upsert(self, collection_name, points, wait=True):
         store = self.collections[collection_name]["points"]
-        for point in points:
+        for index, point in enumerate(points, 1):
             store[point.id] = point
+            if self.fail_after_upsert_points == index:
+                self.fail_after_upsert_points = None
+                raise RuntimeError("Injected failure after a partial Qdrant upsert.")
 
     def delete(self, collection_name, points_selector, wait=True):
         store = self.collections[collection_name]["points"]
@@ -389,6 +393,68 @@ class DocumentIndexingTests(unittest.TestCase):
         points = self.fake_qdrant.collections["evidencepilot_user_library_v1"]["points"]
         self.assertEqual(result["stale_points_removed"], 1)
         self.assertEqual({p.payload["chunk_id"] for p in points.values()}, {"chunk_a"})
+
+    def test_retry_recovers_after_partial_qdrant_upsert_and_removes_stale_points(self):
+        approved_b = copy.deepcopy(self.chunk_b)
+        approved_b["human_review"] = {
+            "decision": "approved",
+            "decision_id": "decision_003",
+            "reviewer": "test_reviewer",
+        }
+        self._write_jsonl(self.approved_path, [self.approved_a, approved_b])
+        self._write_jsonl(self.quarantined_path, [])
+        manifest = json.loads(self.manifest_path.read_text(encoding="utf-8"))
+        manifest.update({
+            "approved_chunk_count": 2,
+            "quarantined_chunk_count": 0,
+        })
+        self.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        with sqlite3.connect(self.registry.database_path) as connection:
+            connection.execute(
+                """UPDATE document_chunk_review_snapshots
+                   SET approved_chunk_count = 2, quarantined_chunk_count = 0
+                   WHERE review_run_id = ?""",
+                (self.review_run_id,),
+            )
+
+        stale = FakePointStruct(
+            id="stale-point",
+            vector=[1.0] + [0.0] * 7,
+            payload={
+                "workspace_id": self.workspace_id,
+                "document_id": self.document_id,
+                "chunk_id": "old_chunk",
+            },
+        )
+        self.fake_qdrant.collections["evidencepilot_user_library_v1"] = {
+            "dimension": 8,
+            "points": {"stale-point": stale},
+        }
+        self.fake_qdrant.fail_after_upsert_points = 1
+
+        with patch.dict(sys.modules, {"rank_bm25": types.SimpleNamespace(BM25Okapi=FakeBM25)}):
+            with self.assertRaisesRegex(RuntimeError, "partial Qdrant upsert"):
+                self.service.index_document(self.document_id, apply=True)
+
+        partial_ids = {
+            point.payload["chunk_id"]
+            for point in self.fake_qdrant.collections["evidencepilot_user_library_v1"]["points"].values()
+        }
+        self.assertEqual(partial_ids, {"old_chunk", "chunk_a"})
+        failed_runs = self.service.list_index_runs(self.document_id)
+        self.assertEqual(failed_runs[0]["status"], "failed")
+
+        with patch.dict(sys.modules, {"rank_bm25": types.SimpleNamespace(BM25Okapi=FakeBM25)}):
+            recovered = self.service.index_document(self.document_id, apply=True)
+
+        final_points = self.fake_qdrant.collections["evidencepilot_user_library_v1"]["points"]
+        final_ids = {point.payload["chunk_id"] for point in final_points.values()}
+        self.assertEqual(recovered["status"], "PASS_INDEXED_APPROVED_RESEARCH_DOCUMENT")
+        self.assertEqual(recovered["stale_points_removed"], 1)
+        self.assertEqual(recovered["qdrant_point_count_for_document"], 2)
+        self.assertEqual(final_ids, {"chunk_a", "chunk_b"})
+        runs = self.service.list_index_runs(self.document_id)
+        self.assertEqual([run["status"] for run in runs[:2]], ["completed", "failed"])
 
     def test_bm25_empty_approved_chunk_is_rejected_before_embedding_model_load(self):
         separator = "|" + ("-" * 106) + "|" + ("-" * 66)

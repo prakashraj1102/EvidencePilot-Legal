@@ -54,11 +54,33 @@ def render_legal_indexing(
         st.warning("This document currently has no eligible chunks and has been excluded from search.")
     elif index_status["state"] == "outdated":
         st.warning("The search index predates the current quality assessment or reviewer decisions. Re-index to apply the latest eligibility and warnings.")
+    elif index_status["state"] == "recovery_required":
+        attempt = index_status["latest_attempt"]
+        attempt_status = attempt.get("status", "incomplete")
+        if attempt_status == "running":
+            st.error(
+                "An indexing attempt is still marked as running. It may have been interrupted. "
+                "Make sure no other indexing process is active, then retry to reconcile Qdrant "
+                "with the current approved chunks."
+            )
+        else:
+            st.error(
+                "The latest indexing attempt failed. Qdrant may contain a partial update, so "
+                "search can remain unavailable until indexing is retried and verified."
+            )
+        if attempt.get("error_message"):
+            st.caption(f"Previous error: {attempt['error_message']}")
 
-    action_label = (
-        "Index eligible chunks" if eligible
-        else "Apply current eligibility policy and remove excluded chunks"
-    )
+    if index_status["state"] == "recovery_required":
+        action_label = (
+            "Retry exclusion and reconcile search state" if not eligible
+            else "Retry indexing and reconcile search state"
+        )
+    else:
+        action_label = (
+            "Index eligible chunks" if eligible
+            else "Apply current eligibility policy and remove excluded chunks"
+        )
     if matter["status"] != "open":
         st.info("Reopen this matter before changing its search index.")
     elif st.button(
@@ -112,6 +134,17 @@ def render_legal_indexing(
     except Exception as exc:
         st.warning(f"Could not read indexing history: {type(exc).__name__}: {exc}")
     else:
+        if index_status["state"] == "recovery_required":
+            attempt = index_status["latest_attempt"]
+            with st.expander("Unresolved indexing attempt"):
+                st.warning(
+                    f"{attempt.get('status', 'incomplete').title()} · "
+                    f"{attempt['index_run_id']} · Started (UTC): {attempt['started_at_utc']}"
+                )
+                if attempt.get("error_message"):
+                    st.caption(
+                        f"{attempt.get('error_type') or 'Error'}: {attempt['error_message']}"
+                    )
         completed = [run for run in runs if run["status"] == "completed"]
         if completed:
             latest = completed[0]

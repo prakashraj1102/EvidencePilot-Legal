@@ -162,6 +162,7 @@ class FakeIndexer:
 
     def __init__(self, root: Path):
         self.calls = []
+        self.index_runs = []
         self.indexes_root = root / "data" / "workspaces" / "matter_1" / "indexes"
         self.registry = self.Registry()
 
@@ -170,7 +171,40 @@ class FakeIndexer:
         return {"status": "dry_run" if not apply else "indexed", "approved_chunk_count": 2}
 
     def list_index_runs(self, document_id=None):
-        return []
+        return list(self.index_runs)
+
+
+class FakeExclusionQdrant:
+    def __init__(self, points):
+        self.points = list(points)
+        self.closed = False
+
+    def collection_exists(self, collection_name):
+        return True
+
+    def delete(self, collection_name, points_selector, wait=True):
+        remove_ids = set(points_selector.points)
+        self.points = [point for point in self.points if point.id not in remove_ids]
+
+    def close(self):
+        self.closed = True
+
+
+class FakeExclusionIndexer(FakeIndexer):
+    def __init__(self, root: Path, points):
+        super().__init__(root)
+        self.qdrant_path = root / "data" / "qdrant_test"
+        self.qdrant_path.mkdir(parents=True, exist_ok=True)
+        self.client = FakeExclusionQdrant(points)
+
+    def _load_qdrant(self):
+        models = SimpleNamespace(
+            PointIdsList=lambda points: SimpleNamespace(points=points)
+        )
+        return self.client, models
+
+    def _scroll_document_points(self, client):
+        return list(client.points)
 
 
 class LegalIndexingTests(unittest.TestCase):
@@ -237,6 +271,82 @@ class LegalIndexingTests(unittest.TestCase):
         self.assertEqual(self.indexer.calls[0][0], "doc_001")
         self.assertEqual(self.indexer.calls[0][2:], (False, 8))
 
+    def test_failed_newer_attempt_requires_recovery_instead_of_reporting_old_index_current(self):
+        self.indexer.index_runs = [
+            {
+                "index_run_id": "index_failed",
+                "document_id": "doc_001",
+                "qdrant_collection": self.service.collection_name,
+                "status": "failed",
+                "started_at_utc": "2026-12-23T10:02:00+00:00",
+                "error_type": "RuntimeError",
+                "error_message": "Injected partial upsert failure.",
+            },
+            {
+                "index_run_id": "index_completed",
+                "document_id": "doc_001",
+                "qdrant_collection": self.service.collection_name,
+                "status": "completed",
+                "started_at_utc": "2026-12-23T10:00:00+00:00",
+            },
+        ]
+
+        status = self.service.get_indexing_status("doc_001", "quality_001")
+
+        self.assertEqual(status["state"], "recovery_required")
+        self.assertEqual(status["latest_attempt"]["status"], "failed")
+        self.assertEqual(status["latest_run"]["index_run_id"], "index_completed")
+
+    def test_interrupted_running_attempt_without_completed_index_requires_recovery(self):
+        self.indexer.index_runs = [{
+            "index_run_id": "index_interrupted",
+            "document_id": "doc_001",
+            "qdrant_collection": self.service.collection_name,
+            "status": "running",
+            "started_at_utc": "2026-12-23T10:02:00+00:00",
+        }]
+
+        status = self.service.get_indexing_status("doc_001", "quality_001")
+
+        self.assertEqual(status["state"], "recovery_required")
+        self.assertEqual(status["latest_attempt"]["status"], "running")
+        self.assertIsNone(status["latest_run"])
+
+    def test_newer_successful_exclusion_marker_resolves_an_older_failed_attempt(self):
+        self.indexer.index_runs = [
+            {
+                "index_run_id": "index_failed",
+                "document_id": "doc_001",
+                "qdrant_collection": self.service.collection_name,
+                "status": "failed",
+                "started_at_utc": "2026-12-23T10:02:00+00:00",
+                "error_type": "RuntimeError",
+                "error_message": "Injected partial upsert failure.",
+            },
+            {
+                "index_run_id": "index_completed",
+                "document_id": "doc_001",
+                "qdrant_collection": self.service.collection_name,
+                "status": "completed",
+                "started_at_utc": "2026-12-23T10:00:00+00:00",
+            },
+        ]
+        marker_dir = self.indexer.indexes_root / "doc_001"
+        marker_dir.mkdir(parents=True, exist_ok=True)
+        policy_id = self.service._policy_id(self.quality.manifest, self.quality.overrides)
+        (marker_dir / "index_exclusion.json").write_text(json.dumps({
+            "workspace_id": "matter_1",
+            "document_id": "doc_001",
+            "source_sha256": "a" * 64,
+            "automatic_review_policy_id": policy_id,
+            "created_at_utc": "2026-12-23T10:03:00+00:00",
+        }), encoding="utf-8")
+
+        status = self.service.get_indexing_status("doc_001", "quality_001")
+
+        self.assertEqual(status["state"], "excluded")
+        self.assertEqual(status["exclusion"]["created_at_utc"], "2026-12-23T10:03:00+00:00")
+
     def test_unindexed_document_reports_not_indexed(self):
         status = self.service.get_indexing_status("doc_001", "quality_001")
         self.assertEqual(status["state"], "not_indexed")
@@ -252,6 +362,42 @@ class LegalIndexingTests(unittest.TestCase):
         self.assertEqual(stored["workspace_id"], "matter_1")
         self.assertEqual(stored["quality_run_id"], "quality_001")
         self.assertEqual(result["stale_points_removed"], 0)
+
+    def test_zero_eligible_exclusion_cleans_partial_points_after_failed_first_index(self):
+        partial = SimpleNamespace(
+            id="partial-point",
+            payload={
+                "workspace_id": "matter_1",
+                "document_id": "doc_001",
+                "chunk_id": "chunk_clean",
+            },
+        )
+        self.indexer = FakeExclusionIndexer(self.root, [partial])
+        self.service.indexer = self.indexer
+        self.indexer.index_runs = [{
+            "index_run_id": "index_failed_first_attempt",
+            "document_id": "doc_001",
+            "qdrant_collection": self.service.collection_name,
+            "status": "failed",
+            "started_at_utc": "2026-12-23T10:02:00+00:00",
+            "error_type": "RuntimeError",
+            "error_message": "Injected partial upsert failure before any run completed.",
+        }]
+        for item in self.quality.items:
+            item["effective_indexing_eligible"] = False
+
+        result = self.service.index_document("doc_001", "quality_001", apply=True)
+
+        self.assertEqual(result["status"], "PASS_EXCLUDED_ZERO_ELIGIBLE_CHUNKS")
+        self.assertEqual(result["stale_points_removed"], 1)
+        self.assertEqual(self.indexer.client.points, [])
+        self.assertTrue(self.indexer.client.closed)
+        marker = self.indexer.indexes_root / "doc_001" / "index_exclusion.json"
+        self.assertTrue(marker.is_file())
+        self.assertEqual(
+            self.service.get_indexing_status("doc_001", "quality_001")["state"],
+            "excluded",
+        )
 
     def test_new_human_override_invalidates_zero_eligible_exclusion_state(self):
         for item in self.quality.items:

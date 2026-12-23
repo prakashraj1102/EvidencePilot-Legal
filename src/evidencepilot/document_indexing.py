@@ -733,6 +733,12 @@ class DocumentIndexingService:
                     vector=np.asarray(vector, dtype=float).tolist(),
                     payload=_point_payload(row, self.workspace_id, bundle["snapshot"]["review_run_id"]),
                 ))
+
+            # Point IDs are stable for a workspace/document/chunk. Re-running the
+            # same current review snapshot therefore replaces any partially written
+            # points instead of duplicating them. Keep old points until the full
+            # expected batch has been upserted; the following stale-point sweep
+            # completes reconciliation after a successful upsert.
             client.upsert(collection_name=self.collection_name, points=points, wait=True)
 
             expected_ids = {str(row["chunk_id"]) for row in rows}
