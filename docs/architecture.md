@@ -135,7 +135,7 @@ flowchart TD
 | Document preparation worker | Converts extracted structure into prepared chunks with source references. |
 | Chunk quality service | Evaluates chunk quality and records warnings/metadata for review. |
 | Review workflow | Requires a reviewer decision for text-integrity and OCR-confidence flags; the reviewer can keep a flagged passage searchable with its warning or quarantine it. Short chunks remain eligible with a warning. |
-| Legal indexing service | Adds eligible approved chunks to matter-scoped retrieval stores. |
+| Legal indexing service | Adds chunks eligible under the active quality policy and reviewer decisions to matter-scoped retrieval stores. |
 
 ### Provenance and review boundary
 
