@@ -37,9 +37,11 @@ def render_legal_indexing(
         and not item["human_override"]
         and not item["effective_indexing_eligible"]
     ]
+    held_chunk_ids = {item["chunk"]["chunk_id"] for item in held_for_review}
     quarantined = [
         item for item in quality_bundle["items"]
-        if not item["effective_indexing_eligible"] and item not in held_for_review
+        if not item["effective_indexing_eligible"]
+        and item["chunk"]["chunk_id"] not in held_chunk_ids
     ]
     columns = st.columns(4)
     columns[0].metric("Eligible chunks", len(eligible))
