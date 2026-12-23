@@ -353,7 +353,7 @@ class LegalChunkQualityService:
                 "chunk": chunk, "assessment": assessment,
                 "source_page_excerpt": source_by_id[chunk_id]["source_page_excerpt"],
                 "extraction_verification": assessment.get("extraction_verification"),
-                "pymupdf_reference_render": assessment.get("pymupdf_reference_render"),
+                "pymupdf_reference_render": source_by_id[chunk_id].get("pymupdf_reference_render"),
                 "human_override": override,
                 "effective_indexing_eligible": (
                     override["decision"] == "keep_searchable" if override else assessment["indexing_eligible_by_default"]
