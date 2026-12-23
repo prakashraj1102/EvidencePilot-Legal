@@ -130,7 +130,7 @@ class LegalChunkQualityService:
                 add_flag("low_ocr_confidence")
 
         status = "quarantined" if quarantine else "flagged" if flags else "auto_cleared"
-        human_review_required = any(
+        human_review_required = status == "flagged" and any(
             flag["code"] in HUMAN_REVIEW_REQUIRED_FLAGS for flag in flags
         )
         return {
