@@ -145,16 +145,18 @@ def render_legal_search(
             st.session_state.pop(state_key, None)
         else:
             try:
+                identifier_corpus = None
                 with st.spinner("Retrieving and reranking evidence locally..."):
-                    retrieval = retrieval_service_factory(matter["workspace_id"])
-                    identifier_type = identify_requested_identifier_type(query)
-                    identifier_lookup_only = bool(generate_answer and identifier_type)
-                    result = retrieval.search(
-                        query, candidate_k=20, top_k=5,
-                        identifier_lookup_only=identifier_lookup_only,
-                    )
-                    if identifier_lookup_only:
-                        st.info("Identifier lookup: hybrid retrieval and cross-encoder reranking were skipped.")
+                    with retrieval_service_factory(matter["workspace_id"]) as retrieval:
+                        identifier_type = identify_requested_identifier_type(query)
+                        identifier_lookup_only = bool(generate_answer and identifier_type)
+                        result = retrieval.search(
+                            query, candidate_k=20, top_k=5,
+                            identifier_lookup_only=identifier_lookup_only,
+                        )
+                        if identifier_lookup_only:
+                            identifier_corpus = retrieval.indexed_corpus_for_identifier_lookup()
+                            st.info("Identifier lookup: hybrid retrieval and cross-encoder reranking were skipped.")
                 answer = None
                 answer_error = None
                 answer_provider_label = None
@@ -168,7 +170,6 @@ def render_legal_search(
                         if identifier_type:
                             # Identifier queries always use the existing local,
                             # deterministic implementation. Gemini is never called.
-                            identifier_corpus = retrieval.indexed_corpus_for_identifier_lookup()
                             generator_factory = answer_generator_factory
                             answer_provider_label = "Deterministic identifier lookup (local)"
                             spinner_text = (
