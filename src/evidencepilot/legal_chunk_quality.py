@@ -20,7 +20,7 @@ FLAG_MESSAGES = {
     "control_character": "Text contains an unusual control character.",
     "extraction_blocking_review": (
         "Independent PDF cross-check found a blocking issue on this page. "
-        "Inspect the original page and reference render before allowing this chunk into search."
+        "This chunk was held for review; verify the original page and reference render before relying on it."
     ),
     "extraction_verification_unknown": (
         "Page extraction-verification severity is missing or unrecognized; manual review is required."
