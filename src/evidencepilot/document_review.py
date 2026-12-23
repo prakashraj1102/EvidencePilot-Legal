@@ -480,7 +480,12 @@ class DocumentChunkReviewService:
                     }
                 else:
                     extraction_verification = dict(extraction_verification)
-                verification_flags = list(extraction_verification.get("flags") or [])
+                raw_verification_flags = extraction_verification.get("flags") or []
+                if not isinstance(raw_verification_flags, list):
+                    extraction_verification["severity"] = "blocking_review"
+                    verification_flags = ["page_verification_flags_metadata_invalid"]
+                else:
+                    verification_flags = [str(value) for value in raw_verification_flags]
                 if page_number in blocking_verification_pages:
                     extraction_verification["severity"] = "blocking_review"
                     if "report_marks_page_blocking_review" not in verification_flags:
