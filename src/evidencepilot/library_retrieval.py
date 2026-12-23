@@ -76,19 +76,27 @@ def _sha256(path: Path) -> str:
 def library_index_signature(
     project_root: str | Path, workspace_id: str = "local_default"
 ) -> str:
-    """Return a cache key that changes when index or exclusion records change."""
+    """Return a cache key for index and current quality-review state."""
     root = Path(project_root).expanduser().resolve()
-    index_root = root / "data" / "workspaces" / workspace_id / "indexes"
+    workspace_root = root / "data" / "workspaces" / workspace_id
+    index_root = workspace_root / "indexes"
+    quality_root = workspace_root / "quality_assessments"
     entries: list[str] = []
+
+    paths = []
     if index_root.exists():
-        paths = list(index_root.glob("*/*/index_manifest.json"))
+        paths.extend(index_root.glob("*/*/index_manifest.json"))
         paths.extend(index_root.glob("*/index_exclusion.json"))
-        for path in sorted(paths):
-            try:
-                stat = path.stat()
-                entries.append(f"{path.relative_to(root).as_posix()}:{stat.st_size}:{stat.st_mtime_ns}")
-            except OSError:
-                continue
+    if quality_root.exists():
+        paths.extend(quality_root.glob("*/*/*/assessment_manifest.json"))
+        paths.extend(quality_root.glob("*/*/*/human_overrides.jsonl"))
+
+    for path in sorted(paths):
+        try:
+            stat = path.stat()
+            entries.append(f"{path.relative_to(root).as_posix()}:{stat.st_size}:{stat.st_mtime_ns}")
+        except OSError:
+            continue
     return hashlib.sha256("\n".join(entries).encode("utf-8")).hexdigest()
 
 
