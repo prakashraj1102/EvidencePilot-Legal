@@ -54,7 +54,10 @@ def render_legal_indexing(
     elif index_status["state"] == "outdated":
         st.warning("The search index predates the current quality assessment or reviewer decisions. Re-index to apply the latest eligibility and warnings.")
 
-    action_label = "Index eligible chunks" if eligible else "Apply quarantine and remove from search"
+    action_label = (
+        "Index eligible chunks" if eligible
+        else "Apply current eligibility policy and remove excluded chunks"
+    )
     if matter["status"] != "open":
         st.info("Reopen this matter before changing its search index.")
     elif st.button(
@@ -84,7 +87,7 @@ def render_legal_indexing(
             if result["status"] == "PASS_EXCLUDED_ZERO_ELIGIBLE_CHUNKS":
                 st.warning(
                     f"No chunks were indexed. Removed {result['stale_points_removed']} previous Qdrant point(s) "
-                    "for this document so quarantined content is not returned by search."
+                    "for this document so ineligible content is not returned by search."
                 )
             else:
                 st.success("Local search indexing completed and verified.")
