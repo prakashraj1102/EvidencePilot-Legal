@@ -345,6 +345,7 @@ class LibraryRetrievalTests(unittest.TestCase):
         self.assertEqual(manifest["excluded_documents"][0]["document_id"], self.doc_id)
 
     def test_signature_changes_when_quality_assessment_or_review_decisions_change(self):
+        before = library_index_signature(self.root, self.workspace)
         quality_dir = (
             self.registry.workspace_root / "quality_assessments"
             / self.doc_id / "prep-001" / "quality_test"
@@ -368,7 +369,7 @@ class LibraryRetrievalTests(unittest.TestCase):
         )
         after_decision = library_index_signature(self.root, self.workspace)
 
-        self.assertNotEqual(after_assessment, library_index_signature(self.root, "another_workspace"))
+        self.assertNotEqual(before, after_assessment)
         self.assertNotEqual(after_assessment, after_decision)
 
     def test_signature_changes_when_exclusion_marker_changes(self):
