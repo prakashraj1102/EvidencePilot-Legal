@@ -121,8 +121,10 @@ class LegalChunkQualityService:
                 if severity == "blocking_review":
                     add_flag("extraction_blocking_review")
                 elif severity == "visual_review":
-                    details = ", ".join(
-                        str(value) for value in extraction_verification.get("flags", [])
+                    raw_flags = extraction_verification.get("flags", [])
+                    details = (
+                        ", ".join(str(value) for value in raw_flags)
+                        if isinstance(raw_flags, list) else "verification flags unavailable"
                     )
                     extraction_warnings.append(
                         "Independent PDF cross-check recommends visual inspection of this page"
