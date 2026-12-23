@@ -237,8 +237,13 @@ class LegalChunkQualityService:
             "overrides": "human_overrides.jsonl",
         }
         paths = {key: (folder / name).resolve() for key, name in names.items()}
-        review_required_name = manifest.get("outputs", {}).get("review_required")
-        if review_required_name:
+        outputs = manifest.get("outputs")
+        if not isinstance(outputs, dict):
+            raise QualityAssessmentError("Quality output manifest is invalid.")
+        review_required_name = outputs.get("review_required")
+        if review_required_name is not None:
+            if not isinstance(review_required_name, str) or not review_required_name.strip():
+                raise QualityAssessmentError("Review-required output path is invalid.")
             paths["review_required"] = (folder / review_required_name).resolve()
         if any(not path.is_relative_to(folder.resolve()) or not path.is_file() for path in paths.values()):
             raise QualityAssessmentError("A quality output is missing or outside its run folder.")
