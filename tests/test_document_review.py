@@ -272,6 +272,55 @@ class DocumentChunkReviewTests(unittest.TestCase):
         self.assertIn("Approved passages", bundle["items"][1]["source_page_excerpt"])
         self.assertEqual(len(bundle["preparation_quarantined"]), 1)
 
+    def test_propagates_blocking_page_verification_to_each_page_chunk(self):
+        pages_path = self.extraction_dir / "pages.jsonl"
+        page = json.loads(pages_path.read_text(encoding="utf-8").splitlines()[0])
+        page["pymupdf_verification"] = {
+            "status": "needs_visual_review",
+            "severity": "visual_review",
+            "flags": ["low_docling_token_recall"],
+            "docling_token_recall_vs_pymupdf": 0.2,
+            "docling_token_precision_vs_pymupdf": 0.9,
+            "text_block_count": 2,
+        }
+        self._write_jsonl(pages_path, [page])
+
+        report_path = self.extraction_dir / "extraction_report.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        report["hybrid_verification"] = {
+            "backend": "PyMuPDF",
+            "pages_needing_visual_review": [1],
+            "pages_blocking_indexing_pending_manual_check": [1],
+        }
+        self._write_json(report_path, report)
+
+        bundle = self.service.get_review_bundle(self.preparation_run_id)
+        self.assertEqual(len(bundle["items"]), 2)
+        for item in bundle["items"]:
+            self.assertEqual(
+                item["extraction_verification"]["severity"], "blocking_review"
+            )
+            self.assertIn(
+                "report_marks_page_blocking_review",
+                item["extraction_verification"]["flags"],
+            )
+
+    def test_missing_page_verification_metadata_fails_closed(self):
+        report_path = self.extraction_dir / "extraction_report.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        report["hybrid_verification"] = {
+            "backend": "PyMuPDF",
+            "pages_needing_visual_review": [],
+            "pages_blocking_indexing_pending_manual_check": [],
+        }
+        self._write_json(report_path, report)
+
+        bundle = self.service.get_review_bundle(self.preparation_run_id)
+        for item in bundle["items"]:
+            verification = item["extraction_verification"]
+            self.assertEqual(verification["severity"], "blocking_review")
+            self.assertIn("page_verification_metadata_missing", verification["flags"])
+
     def test_quarantine_requires_a_reason(self):
         with self.assertRaises(ValueError):
             self.service.record_decision(self.preparation_run_id, "prepared-001", "quarantined")
