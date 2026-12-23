@@ -179,7 +179,7 @@ class LegalChunkQualityTests(unittest.TestCase):
         def write_jsonl(name, rows):
             path = run_dir / name
             path.write_text(
-                "".join(json.dumps(row, ensure_ascii=False) + "\\n" for row in rows),
+                "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
                 encoding="utf-8",
             )
 
@@ -204,7 +204,7 @@ class LegalChunkQualityTests(unittest.TestCase):
         legacy_manifest["policy_version"] = "1.0.0"
         legacy_manifest["outputs"].pop("review_required")
         manifest_path.write_text(
-            json.dumps(legacy_manifest, ensure_ascii=False, indent=2) + "\\n",
+            json.dumps(legacy_manifest, ensure_ascii=False, indent=2) + "\n",
             encoding="utf-8",
         )
 
