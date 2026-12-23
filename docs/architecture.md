@@ -194,6 +194,7 @@ The two environments are separate intentionally. The paths above describe the cu
 
 - **Matter boundary:** document workspaces and retrieval are associated with a selected matter.
 - **Review boundary:** auto-cleared content and short chunks are eligible under the versioned policy; text-integrity and OCR-confidence flags require a recorded reviewer decision before indexing; unreadable or invalid chunks are excluded.
+- **Quality-policy migration:** retrieval fails closed for indexed chunks whose policy version is missing, outdated, or whose recorded decision says they were not eligible. Reassess and re-index under the current policy; preserve earlier snapshots and original PDFs.
 - **Source boundary:** answers can cite only the evidence provided to the model. The application checks that the cited source IDs are valid.
 - **Cloud boundary:** Phi-4-mini runs locally. Gemini receives the question and selected passages only after the user agrees to share them.
 - **Provider boundary:** the application does not automatically switch to another model when a provider fails.
