@@ -134,18 +134,17 @@ def render_legal_indexing(
     except Exception as exc:
         st.warning(f"Could not read indexing history: {type(exc).__name__}: {exc}")
     else:
-        incomplete = [run for run in runs if run["status"] in {"running", "failed"}]
-        if incomplete:
-            with st.expander("Incomplete indexing attempts"):
-                for run in incomplete[:5]:
-                    st.warning(
-                        f"{run['status'].title()} · {run['index_run_id']} · "
-                        f"Started (UTC): {run['started_at_utc']}"
+        if index_status["state"] == "recovery_required":
+            attempt = index_status["latest_attempt"]
+            with st.expander("Unresolved indexing attempt"):
+                st.warning(
+                    f"{attempt.get('status', 'incomplete').title()} · "
+                    f"{attempt['index_run_id']} · Started (UTC): {attempt['started_at_utc']}"
+                )
+                if attempt.get("error_message"):
+                    st.caption(
+                        f"{attempt.get('error_type') or 'Error'}: {attempt['error_message']}"
                     )
-                    if run.get("error_message"):
-                        st.caption(
-                            f"{run.get('error_type') or 'Error'}: {run['error_message']}"
-                        )
         completed = [run for run in runs if run["status"] == "completed"]
         if completed:
             latest = completed[0]
