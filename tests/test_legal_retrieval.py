@@ -359,6 +359,76 @@ def test_retrieval_rejects_index_after_a_new_quality_assessment(tmp_path):
     service.close()
 
 
+def test_retrieval_rejects_chunk_override_that_differs_from_review_history(tmp_path):
+    from evidencepilot.legal_chunk_quality import POLICY_ID, POLICY_VERSION
+    from evidencepilot.legal_indexing import LegalDocumentIndexingService
+
+    manifest = {
+        "schema_version": "1.1",
+        "quality_run_id": "quality_001",
+        "workspace_id": "matter_123",
+        "document_id": "doc_current",
+        "preparation_run_id": "prep_001",
+        "source_sha256": "a" * 64,
+        "policy_id": POLICY_ID,
+        "policy_version": POLICY_VERSION,
+        "created_at_utc": "2026-12-23T00:00:00+00:00",
+        "status": "completed",
+    }
+    run_dir = (
+        tmp_path / "data" / "workspaces" / "matter_123" / "quality_assessments"
+        / "doc_current" / "prep_001" / "quality_001"
+    )
+    run_dir.mkdir(parents=True)
+    (run_dir / "assessment_manifest.json").write_text(
+        json.dumps(manifest), encoding="utf-8"
+    )
+    override = {
+        "event_id": "override-current",
+        "workspace_id": "matter_123",
+        "quality_run_id": "quality_001",
+        "chunk_id": "chunk-1",
+        "decision": "keep_searchable",
+        "notes": "Checked against the original PDF page.",
+    }
+    (run_dir / "human_overrides.jsonl").write_text(
+        json.dumps(override) + "\\n", encoding="utf-8"
+    )
+
+    retriever = FakeRetriever([])
+    retriever.corpus_records = [{
+        "chunk_id": "chunk-1",
+        "document_id": "doc_current",
+        "source_filename": "current_policy.pdf",
+        "source_sha256": "a" * 64,
+        "automatic_review": {
+            "policy_id": LegalDocumentIndexingService._policy_id(manifest, [override]),
+            "quality_assessment": {
+                "quality_run_id": "quality_001",
+                "preparation_run_id": "prep_001",
+                "policy_id": POLICY_ID,
+                "policy_version": POLICY_VERSION,
+                "human_review_required": True,
+                "effective_indexing_eligible": True,
+                "human_override": {
+                    "event_id": "override-stale",
+                    "decision": "keep_searchable",
+                },
+            },
+        },
+    }]
+    service = LegalRetrievalService(tmp_path, "matter_123")
+    service.retriever = retriever
+    service._owns_retriever = True
+
+    with pytest.raises(RuntimeError, match="reviewer decision differs from the latest review event"):
+        service._validate_quality_policy(retriever)
+
+    assert retriever.closed
+    assert service.retriever is None
+    service.close()
+
+
 def test_retrieval_rejects_index_when_reviewer_decision_changes(tmp_path):
     from evidencepilot.legal_chunk_quality import POLICY_ID, POLICY_VERSION
     from evidencepilot.legal_indexing import LegalDocumentIndexingService
