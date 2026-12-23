@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from evidencepilot.legal_retrieval import LegalRetrievalService, LegalRetrievalServiceManager
@@ -290,6 +292,70 @@ def test_retrieval_accepts_corpus_from_current_quality_policy(tmp_path):
 
     assert service.retriever is current_retriever
     assert not current_retriever.closed
+    service.close()
+
+
+def test_retrieval_rejects_index_after_a_new_quality_assessment(tmp_path):
+    from evidencepilot.legal_chunk_quality import POLICY_ID, POLICY_VERSION
+    from evidencepilot.legal_indexing import LegalDocumentIndexingService
+
+    workspace_root = (
+        tmp_path / "data" / "workspaces" / "matter_123" / "quality_assessments"
+        / "doc_current" / "prep_001"
+    )
+    manifests = []
+    for run_id, created_at in (
+        ("quality_001", "2026-12-23T00:00:00+00:00"),
+        ("quality_002", "2026-12-23T00:01:00+00:00"),
+    ):
+        run_dir = workspace_root / run_id
+        run_dir.mkdir(parents=True)
+        manifest = {
+            "schema_version": "1.1",
+            "quality_run_id": run_id,
+            "workspace_id": "matter_123",
+            "document_id": "doc_current",
+            "preparation_run_id": "prep_001",
+            "source_sha256": "a" * 64,
+            "policy_id": POLICY_ID,
+            "policy_version": POLICY_VERSION,
+            "created_at_utc": created_at,
+            "status": "completed",
+        }
+        (run_dir / "assessment_manifest.json").write_text(
+            json.dumps(manifest), encoding="utf-8"
+        )
+        (run_dir / "human_overrides.jsonl").write_text("", encoding="utf-8")
+        manifests.append(manifest)
+
+    old_manifest = manifests[0]
+    retriever = FakeRetriever([])
+    retriever.corpus_records = [{
+        "document_id": "doc_current",
+        "source_filename": "current_policy.pdf",
+        "source_sha256": "a" * 64,
+        "automatic_review": {
+            "policy_id": LegalDocumentIndexingService._policy_id(old_manifest, []),
+            "quality_assessment": {
+                "quality_run_id": "quality_001",
+                "preparation_run_id": "prep_001",
+                "policy_id": POLICY_ID,
+                "policy_version": POLICY_VERSION,
+                "human_review_required": False,
+                "effective_indexing_eligible": True,
+                "human_override": None,
+            }
+        },
+    }]
+    service = LegalRetrievalService(tmp_path, "matter_123")
+    service.retriever = retriever
+    service._owns_retriever = True
+
+    with pytest.raises(RuntimeError, match="a newer quality assessment exists"):
+        service._validate_quality_policy(retriever)
+
+    assert retriever.closed
+    assert service.retriever is None
     service.close()
 
 
