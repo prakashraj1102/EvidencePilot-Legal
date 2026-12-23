@@ -389,9 +389,32 @@ class LegalDocumentIndexingService:
             None,
         )
 
-        # An interrupted/failed run may have changed some Qdrant points without
-        # publishing a matching BM25 manifest. Do not report an older completed
-        # snapshot as current until a complete retry has reconciled the collection.
+        marker_path = self.indexer.indexes_root / document_id / "index_exclusion.json"
+        if marker_path.is_file():
+            marker = json.loads(marker_path.read_text(encoding="utf-8"))
+            marker_matches = (
+                marker.get("workspace_id") == self.workspace_id
+                and marker.get("document_id") == document_id
+                and marker.get("source_sha256") == bundle["manifest"]["source_sha256"]
+                and marker.get("automatic_review_policy_id") == expected_policy
+            )
+            try:
+                marker_time = _timestamp(marker["created_at_utc"])
+                newer_index_exists = bool(
+                    latest and _timestamp(latest["started_at_utc"]) > marker_time
+                )
+                newer_attempt_exists = bool(
+                    latest_attempt
+                    and _timestamp(latest_attempt["started_at_utc"]) > marker_time
+                )
+            except (KeyError, TypeError, ValueError) as exc:
+                raise LegalIndexingError("Invalid timestamp in index exclusion history.") from exc
+            if marker_matches and not newer_index_exists and not newer_attempt_exists:
+                return {"state": "excluded", "exclusion": marker, "latest_run": latest}
+
+        # A newer failed/running run takes precedence over an older completed run
+        # or exclusion marker. A later matching exclusion marker is itself a
+        # successful reconciliation and is handled above.
         if (
             latest_attempt
             and latest_attempt.get("status") in {"running", "failed"}
@@ -407,25 +430,6 @@ class LegalDocumentIndexingService:
                 "latest_run": latest,
                 "current_quality_policy_id": expected_policy,
             }
-
-        marker_path = self.indexer.indexes_root / document_id / "index_exclusion.json"
-        if marker_path.is_file():
-            marker = json.loads(marker_path.read_text(encoding="utf-8"))
-            marker_matches = (
-                marker.get("workspace_id") == self.workspace_id
-                and marker.get("document_id") == document_id
-                and marker.get("source_sha256") == bundle["manifest"]["source_sha256"]
-                and marker.get("automatic_review_policy_id") == expected_policy
-            )
-            try:
-                newer_index_exists = bool(
-                    latest and _timestamp(latest["started_at_utc"])
-                    > _timestamp(marker["created_at_utc"])
-                )
-            except (KeyError, TypeError, ValueError) as exc:
-                raise LegalIndexingError("Invalid timestamp in index exclusion history.") from exc
-            if marker_matches and not newer_index_exists:
-                return {"state": "excluded", "exclusion": marker, "latest_run": latest}
 
         if latest is None:
             return {"state": "not_indexed", "latest_run": None}
