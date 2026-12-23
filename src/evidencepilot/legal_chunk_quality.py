@@ -347,13 +347,22 @@ class LegalChunkQualityService:
         item = next((row for row in bundle["items"] if row["chunk"]["chunk_id"] == chunk_id), None)
         if item is None or item["assessment"]["status"] != "flagged":
             raise ValueError("Human review is available only for flagged chunks.")
+        notes = str(notes or "").strip()[:2000]
+        if (
+            decision == "keep_searchable"
+            and item["assessment"].get("human_review_required")
+            and not notes
+        ):
+            raise ValueError(
+                "Add a reviewer note after checking the original PDF page before keeping this chunk searchable."
+            )
         event = {
             "event_id": uuid.uuid4().hex, "workspace_id": self.workspace_id,
             "document_id": bundle["manifest"]["document_id"],
             "source_sha256": bundle["manifest"]["source_sha256"],
             "preparation_run_id": bundle["manifest"]["preparation_run_id"],
             "quality_run_id": quality_run_id, "chunk_id": chunk_id, "decision": decision,
-            "notes": str(notes or "").strip()[:2000],
+            "notes": notes,
             "reviewer": str(reviewer or "local_user").strip()[:120], "decided_at_utc": _now(),
         }
         folder, _ = self._run(quality_run_id)
