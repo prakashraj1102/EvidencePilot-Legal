@@ -71,7 +71,7 @@ Retrieval succeeded for the tested questions, but answer generation was unavaila
 
 The project regression suite completed with:
 
-**262 tests passed.**
+**283 tests passed.**
 
 ## 7. Limitations
 
