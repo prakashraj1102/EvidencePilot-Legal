@@ -344,6 +344,33 @@ class LibraryRetrievalTests(unittest.TestCase):
         self.assertEqual(manifest["chunk_count"], 0)
         self.assertEqual(manifest["excluded_documents"][0]["document_id"], self.doc_id)
 
+    def test_signature_changes_when_quality_assessment_or_review_decisions_change(self):
+        quality_dir = (
+            self.registry.workspace_root / "quality_assessments"
+            / self.doc_id / "prep-001" / "quality_test"
+        )
+        quality_dir.mkdir(parents=True)
+        manifest_path = quality_dir / "assessment_manifest.json"
+        overrides_path = quality_dir / "human_overrides.jsonl"
+        manifest_path.write_text(json.dumps({
+            "workspace_id": self.workspace,
+            "document_id": self.doc_id,
+            "preparation_run_id": "prep-001",
+            "quality_run_id": "quality_test",
+            "created_at_utc": "2026-12-23T00:00:00+00:00",
+        }), encoding="utf-8")
+        overrides_path.write_text("", encoding="utf-8")
+
+        after_assessment = library_index_signature(self.root, self.workspace)
+        overrides_path.write_text(
+            json.dumps({"event_id": "decision-1", "decision": "quarantine"}) + "\\n",
+            encoding="utf-8",
+        )
+        after_decision = library_index_signature(self.root, self.workspace)
+
+        self.assertNotEqual(after_assessment, library_index_signature(self.root, "another_workspace"))
+        self.assertNotEqual(after_assessment, after_decision)
+
     def test_signature_changes_when_exclusion_marker_changes(self):
         before = library_index_signature(self.root, self.workspace)
         marker = self.registry.workspace_root / "indexes" / self.doc_id / "index_exclusion.json"
