@@ -190,6 +190,20 @@ class LegalChunkQualityTests(unittest.TestCase):
         self.assertTrue(chunk["assessment"]["extraction_warnings"])
         self.assertIn("visual inspection", chunk["assessment"]["search_warning"])
 
+    def test_no_threshold_alert_does_not_add_a_warning_or_block(self):
+        self.items[0]["extraction_verification"] = {
+            "backend": "PyMuPDF",
+            "severity": "no_threshold_alert",
+            "flags": [],
+        }
+        manifest = self.service.assess_preparation("prep_001")
+        bundle = self.service.get_assessment_bundle(manifest["quality_run_id"])
+        chunk = next(row for row in bundle["items"] if row["chunk"]["chunk_id"] == "chunk_ok")
+
+        self.assertEqual(chunk["assessment"]["status"], "auto_cleared")
+        self.assertTrue(chunk["effective_indexing_eligible"])
+        self.assertIsNone(chunk["assessment"]["search_warning"])
+
     def test_unknown_page_verification_severity_requires_human_review(self):
         self.items[0]["extraction_verification"] = {
             "backend": "PyMuPDF",
