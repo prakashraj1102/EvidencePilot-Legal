@@ -364,7 +364,7 @@ class LibraryRetrievalTests(unittest.TestCase):
 
         after_assessment = library_index_signature(self.root, self.workspace)
         overrides_path.write_text(
-            json.dumps({"event_id": "decision-1", "decision": "quarantine"}) + "\\n",
+            json.dumps({"event_id": "decision-1", "decision": "quarantine"}) + "\n",
             encoding="utf-8",
         )
         after_decision = library_index_signature(self.root, self.workspace)
