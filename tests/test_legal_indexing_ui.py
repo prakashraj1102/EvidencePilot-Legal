@@ -89,6 +89,7 @@ class FakeIndexingService:
             "latest_attempt": {
                 "index_run_id": "index_failed",
                 "status": "failed",
+                "started_at_utc": "2026-12-23T10:02:00+00:00",
                 "error_message": "Injected partial upsert failure.",
             },
         }
