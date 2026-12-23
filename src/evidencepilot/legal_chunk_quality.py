@@ -266,6 +266,12 @@ class LegalChunkQualityService:
             raise QualityAssessmentError("A quality output is missing or outside its run folder.")
 
         assessments = _read_jsonl(paths["assessments"])
+        if any(
+            row.get("policy_id") != manifest.get("policy_id")
+            or row.get("policy_version") != manifest.get("policy_version")
+            for row in assessments
+        ):
+            raise QualityAssessmentError("Chunk assessment policy metadata differs from its manifest.")
         indexable = _read_jsonl(paths["indexable"])
         review_required = (
             _read_jsonl(paths["review_required"]) if has_review_required_output else []
