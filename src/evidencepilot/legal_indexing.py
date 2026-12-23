@@ -18,6 +18,8 @@ BRIDGE_REVIEWER = "legal_quality_bridge"
 QUARANTINE_REASON_MAP = {
     "no_readable_content": "extraction_artifact_or_corrupted_text",
     "invalid_token_count": "extraction_artifact_or_corrupted_text",
+    "replacement_character": "extraction_artifact_or_corrupted_text",
+    "control_character": "extraction_artifact_or_corrupted_text",
     "low_ocr_confidence": "extraction_artifact_or_corrupted_text",
     "ocr_confidence_unavailable": "extraction_artifact_or_corrupted_text",
 }
@@ -53,8 +55,9 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
 class LegalDocumentIndexingService:
     """Bridge quality-assessed legal chunks into the existing validated indexer.
 
-    Eligible chunks (auto-cleared and flagged unless manually quarantined) are
-    represented by an automatic review snapshot. The existing DocumentIndexingService
+    Auto-cleared and low-risk flagged chunks are eligible by default. Flags that
+    indicate text-integrity or OCR-confidence problems are held until a reviewer
+    keeps them searchable. The existing DocumentIndexingService
     then performs all tokenizer validation, embeddings, Qdrant writes and BM25 snapshots.
     """
 
@@ -150,6 +153,19 @@ class LegalDocumentIndexingService:
             reason = "other"
             reviewer_note = str(override.get("notes") or "No additional reviewer note.").strip()
             notes = f"Reviewer quarantine of flagged chunk: {reviewer_note}"
+        elif status == "flagged":
+            decision = "quarantined"
+            flags = assessment.get("flags") or []
+            blocking_code = next(
+                (row.get("code") for row in flags if row.get("code") in QUARANTINE_REASON_MAP),
+                None,
+            )
+            reason = QUARANTINE_REASON_MAP.get(blocking_code, "other")
+            reason_text = "; ".join(row.get("message", "") for row in flags).strip()
+            notes = (
+                "Automatic quality hold pending reviewer decision: "
+                f"{reason_text or blocking_code or 'quality policy'}"
+            )
         else:
             decision = "quarantined"
             reasons = assessment.get("quarantine_reasons") or []
@@ -172,6 +188,7 @@ class LegalDocumentIndexingService:
             "flags": assessment.get("flags", []),
             "quarantine_reasons": assessment.get("quarantine_reasons", []),
             "search_warning": assessment.get("search_warning"),
+            "human_review_required": bool(assessment.get("human_review_required", False)),
             "indexing_eligible_by_default": assessment["indexing_eligible_by_default"],
             "effective_indexing_eligible": bool(item["effective_indexing_eligible"]),
             "human_override": None,
