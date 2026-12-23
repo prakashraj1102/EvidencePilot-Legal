@@ -26,6 +26,7 @@ class FakeStreamlit:
     def __init__(self):
         self.errors = []
         self.warnings = []
+        self.captions = []
         self.buttons = []
         self.expanders = []
 
@@ -35,8 +36,8 @@ class FakeStreamlit:
     def subheader(self, *args, **kwargs):
         pass
 
-    def caption(self, *args, **kwargs):
-        pass
+    def caption(self, message, *args, **kwargs):
+        self.captions.append(str(message))
 
     def columns(self, count):
         return [FakeContainer() for _ in range(count)]
@@ -119,7 +120,7 @@ class LegalIndexingUITests(unittest.TestCase):
         self.assertTrue(any("Qdrant may contain a partial update" in item for item in st.errors))
         self.assertIn("Retry indexing and reconcile search state", st.buttons)
         self.assertIn("Unresolved indexing attempt", st.expanders)
-        self.assertTrue(any("Injected partial upsert failure" in item for item in st.warnings))
+        self.assertTrue(any("Injected partial upsert failure" in item for item in st.captions))
 
 
 if __name__ == "__main__":
