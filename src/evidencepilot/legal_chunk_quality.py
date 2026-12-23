@@ -11,7 +11,7 @@ from typing import Any
 from evidencepilot.document_review import DocumentChunkReviewService
 
 POLICY_ID = "evidencepilot_legal_chunk_quality"
-POLICY_VERSION = "1.0.0"
+POLICY_VERSION = "1.1.0"
 MIN_SHORT_TOKENS = 20
 MIN_OCR_CONFIDENCE = 0.85
 FLAG_MESSAGES = {
@@ -128,7 +128,7 @@ class LegalChunkQualityService:
             "status": status,
             "flags": flags,
             "quarantine_reasons": quarantine,
-            "indexing_eligible_by_default": status != "quarantined",
+            "indexing_eligible_by_default": status == "auto_cleared",
             "search_warning": "Quality warning: " + " ".join(x["message"] for x in flags) if flags else None,
         }
 
@@ -187,14 +187,16 @@ class LegalChunkQualityService:
             "preparation_stage_quarantined_chunk_count": len(source["preparation_quarantined"]),
             "policy_config": {"minimum_short_chunk_tokens": MIN_SHORT_TOKENS,
                               "minimum_ocr_confidence": MIN_OCR_CONFIDENCE},
-            "flagged_chunks_searchable_by_default": True,
+            "auto_cleared_chunks_indexable_by_default": True,
+            "flagged_chunks_searchable_by_default": False,
             "quarantined_chunks_searchable_by_default": False,
-            "human_review_required": False, "human_review_is_optional": True,
+            "human_review_scope": "flagged_chunks_only",
             "previous_quality_run_id": previous[0]["quality_run_id"] if previous else None,
             "outputs": outputs,
             "limitations": [
                 "Rules are deterministic structural checks, not legal reasoning or proof of content accuracy.",
-                "Flagged chunks remain index-eligible and must display warnings in search results.",
+                "Flagged chunks are excluded from indexing until a reviewer explicitly keeps them searchable.",
+                "Auto-cleared chunks are eligible by policy; this is not human approval.",
                 "A new assessment creates a new snapshot; previous runs and overrides are preserved.",
             ],
         }
@@ -229,8 +231,8 @@ class LegalChunkQualityService:
             raise QualityAssessmentError("Quality outputs do not cover every assessed chunk exactly once.")
         indexable_ids = {row["chunk_id"] for row in indexable}
         quarantined_ids = {row["chunk_id"] for row in quarantined}
-        if (any(by_id[item]["status"] == "quarantined" for item in indexable_ids)
-                or any(by_id[item]["status"] != "quarantined" for item in quarantined_ids)):
+        if (any(not by_id[item]["indexing_eligible_by_default"] for item in indexable_ids)
+                or any(by_id[item]["indexing_eligible_by_default"] for item in quarantined_ids)):
             raise QualityAssessmentError("Chunk quality status does not match its output category.")
 
         latest_overrides = {}
@@ -276,7 +278,7 @@ class LegalChunkQualityService:
         bundle = self.get_assessment_bundle(quality_run_id)
         item = next((row for row in bundle["items"] if row["chunk"]["chunk_id"] == chunk_id), None)
         if item is None or item["assessment"]["status"] != "flagged":
-            raise ValueError("Optional human review is available only for flagged chunks.")
+            raise ValueError("Human review decisions are available only for flagged chunks.")
         event = {
             "event_id": uuid.uuid4().hex, "workspace_id": self.workspace_id,
             "document_id": bundle["manifest"]["document_id"],
