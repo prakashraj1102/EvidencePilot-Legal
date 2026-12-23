@@ -279,6 +279,41 @@ class LegalIndexingTests(unittest.TestCase):
         self.assertEqual(status["latest_attempt"]["status"], "running")
         self.assertIsNone(status["latest_run"])
 
+    def test_newer_successful_exclusion_marker_resolves_an_older_failed_attempt(self):
+        self.indexer.index_runs = [
+            {
+                "index_run_id": "index_failed",
+                "document_id": "doc_001",
+                "qdrant_collection": self.service.collection_name,
+                "status": "failed",
+                "started_at_utc": "2026-12-23T10:02:00+00:00",
+                "error_type": "RuntimeError",
+                "error_message": "Injected partial upsert failure.",
+            },
+            {
+                "index_run_id": "index_completed",
+                "document_id": "doc_001",
+                "qdrant_collection": self.service.collection_name,
+                "status": "completed",
+                "started_at_utc": "2026-12-23T10:00:00+00:00",
+            },
+        ]
+        marker_dir = self.indexer.indexes_root / "doc_001"
+        marker_dir.mkdir(parents=True, exist_ok=True)
+        policy_id = self.service._policy_id(self.quality.manifest, self.quality.overrides)
+        (marker_dir / "index_exclusion.json").write_text(json.dumps({
+            "workspace_id": "matter_1",
+            "document_id": "doc_001",
+            "source_sha256": "a" * 64,
+            "automatic_review_policy_id": policy_id,
+            "created_at_utc": "2026-12-23T10:03:00+00:00",
+        }), encoding="utf-8")
+
+        status = self.service.get_indexing_status("doc_001", "quality_001")
+
+        self.assertEqual(status["state"], "excluded")
+        self.assertEqual(status["exclusion"]["created_at_utc"], "2026-12-23T10:03:00+00:00")
+
     def test_unindexed_document_reports_not_indexed(self):
         status = self.service.get_indexing_status("doc_001", "quality_001")
         self.assertEqual(status["state"], "not_indexed")
