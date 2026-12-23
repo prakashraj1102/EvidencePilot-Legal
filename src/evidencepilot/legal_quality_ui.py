@@ -26,11 +26,15 @@ def _render_flagged_chunk(st, service, bundle: dict, item: dict) -> None:
             st.warning(warning)
         reference_render = item.get("pymupdf_reference_render")
         if reference_render:
-            st.image(
-                reference_render,
-                caption="Independent PyMuPDF reference render of this original PDF page.",
-                use_container_width=True,
-            )
+            render_path = service.project_root / reference_render
+            if render_path.is_file():
+                st.image(
+                    str(render_path),
+                    caption="Independent PyMuPDF reference render of this original PDF page.",
+                    use_container_width=True,
+                )
+            else:
+                st.warning("Reference render is unavailable. Inspect the original PDF page.")
         with st.expander("Original page context"):
             st.text(item["source_page_excerpt"])
 
@@ -181,11 +185,15 @@ def render_quality_assessment(st, service, preparation: dict) -> None:
                     st.warning(assessment["search_warning"])
                 reference_render = row.get("pymupdf_reference_render")
                 if reference_render:
-                    st.image(
-                        reference_render,
-                        caption="Independent PyMuPDF reference render of this original PDF page.",
-                        use_container_width=True,
-                    )
+                    render_path = service.project_root / reference_render
+                    if render_path.is_file():
+                        st.image(
+                            str(render_path),
+                            caption="Independent PyMuPDF reference render of this original PDF page.",
+                            use_container_width=True,
+                        )
+                    else:
+                        st.warning("Reference render is unavailable. Inspect the original PDF page.")
                 with st.expander(f"Original page context · {chunk['chunk_id']}"):
                     st.text(row["source_page_excerpt"])
 
