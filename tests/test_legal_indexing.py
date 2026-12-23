@@ -266,6 +266,11 @@ class LegalIndexingTests(unittest.TestCase):
         ))
         self.assertEqual(status["state"], "not_indexed")
 
+    def test_rejects_quality_assessment_from_an_outdated_policy(self):
+        self.quality.manifest["policy_version"] = "1.0.0"
+        with self.assertRaisesRegex(LegalIndexingError, "outdated quality policy"):
+            self.service.prepare_review_snapshot("doc_001", "quality_001")
+
     def test_rejects_quality_assessment_from_another_workspace(self):
         self.quality.manifest["workspace_id"] = "another_matter"
         with self.assertRaises(LegalIndexingError):
