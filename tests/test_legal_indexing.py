@@ -162,6 +162,7 @@ class FakeIndexer:
 
     def __init__(self, root: Path):
         self.calls = []
+        self.index_runs = []
         self.indexes_root = root / "data" / "workspaces" / "matter_1" / "indexes"
         self.registry = self.Registry()
 
@@ -170,7 +171,7 @@ class FakeIndexer:
         return {"status": "dry_run" if not apply else "indexed", "approved_chunk_count": 2}
 
     def list_index_runs(self, document_id=None):
-        return []
+        return list(self.index_runs)
 
 
 class LegalIndexingTests(unittest.TestCase):
@@ -236,6 +237,47 @@ class LegalIndexingTests(unittest.TestCase):
         self.assertEqual(result["status"], "dry_run")
         self.assertEqual(self.indexer.calls[0][0], "doc_001")
         self.assertEqual(self.indexer.calls[0][2:], (False, 8))
+
+    def test_failed_newer_attempt_requires_recovery_instead_of_reporting_old_index_current(self):
+        self.indexer.index_runs = [
+            {
+                "index_run_id": "index_failed",
+                "document_id": "doc_001",
+                "qdrant_collection": self.service.collection_name,
+                "status": "failed",
+                "started_at_utc": "2026-12-23T10:02:00+00:00",
+                "error_type": "RuntimeError",
+                "error_message": "Injected partial upsert failure.",
+            },
+            {
+                "index_run_id": "index_completed",
+                "document_id": "doc_001",
+                "qdrant_collection": self.service.collection_name,
+                "status": "completed",
+                "started_at_utc": "2026-12-23T10:00:00+00:00",
+            },
+        ]
+
+        status = self.service.get_indexing_status("doc_001", "quality_001")
+
+        self.assertEqual(status["state"], "recovery_required")
+        self.assertEqual(status["latest_attempt"]["status"], "failed")
+        self.assertEqual(status["latest_run"]["index_run_id"], "index_completed")
+
+    def test_interrupted_running_attempt_without_completed_index_requires_recovery(self):
+        self.indexer.index_runs = [{
+            "index_run_id": "index_interrupted",
+            "document_id": "doc_001",
+            "qdrant_collection": self.service.collection_name,
+            "status": "running",
+            "started_at_utc": "2026-12-23T10:02:00+00:00",
+        }]
+
+        status = self.service.get_indexing_status("doc_001", "quality_001")
+
+        self.assertEqual(status["state"], "recovery_required")
+        self.assertEqual(status["latest_attempt"]["status"], "running")
+        self.assertIsNone(status["latest_run"])
 
     def test_unindexed_document_reports_not_indexed(self):
         status = self.service.get_indexing_status("doc_001", "quality_001")
