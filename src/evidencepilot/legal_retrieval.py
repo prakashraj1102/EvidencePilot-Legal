@@ -81,28 +81,38 @@ class LegalRetrievalService:
         if not isinstance(records, list):
             return
 
-        stale_documents = set()
+        invalid_chunks: dict[str, str] = {}
         for row in records:
             automatic_review = row.get("automatic_review") or {}
             assessment = automatic_review.get("quality_assessment") or {}
+            document = str(
+                row.get("source_filename") or row.get("document_id") or "unknown document"
+            )
             if (
                 assessment.get("policy_id") != POLICY_ID
                 or assessment.get("policy_version") != POLICY_VERSION
             ):
-                stale_documents.add(
-                    str(row.get("source_filename") or row.get("document_id") or "unknown document")
-                )
+                invalid_chunks[document] = "older or missing quality-policy assessment"
+            elif assessment.get("effective_indexing_eligible") is not True:
+                invalid_chunks[document] = "chunk is not eligible under its recorded quality decision"
+            elif (
+                assessment.get("human_review_required")
+                and (assessment.get("human_override") or {}).get("decision") != "keep_searchable"
+            ):
+                invalid_chunks[document] = "required reviewer decision is missing"
 
-        if stale_documents:
+        if invalid_chunks:
             try:
                 retriever.close()
             finally:
                 if self.retriever is retriever:
                     self.retriever = None
-            names = ", ".join(sorted(stale_documents))
+            details = "; ".join(
+                f"{name}: {reason}" for name, reason in sorted(invalid_chunks.items())
+            )
             raise RuntimeError(
-                "Search is paused because indexed content uses an older or missing quality-policy "
-                f"assessment: {names}. Reassess and re-index these documents before searching."
+                "Search is paused because indexed content failed the current quality-policy checks: "
+                f"{details}. Reassess and re-index these documents before searching."
             )
 
     def indexed_corpus_for_identifier_lookup(self) -> dict[str, Any]:
