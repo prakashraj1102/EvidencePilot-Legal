@@ -175,6 +175,26 @@ class LegalChunkQualityTests(unittest.TestCase):
             "blocking_review",
         )
 
+    def test_reviewer_can_keep_blocked_extraction_chunk_searchable_with_warning(self):
+        self.items[0]["extraction_verification"] = {
+            "backend": "PyMuPDF",
+            "severity": "blocking_review",
+            "flags": ["layout_element_page_provenance_mismatch"],
+        }
+        manifest = self.service.assess_preparation("prep_001")
+        run_id = manifest["quality_run_id"]
+        self.service.record_human_decision(run_id, "chunk_ok", "keep_searchable")
+
+        bundle = self.service.get_assessment_bundle(run_id)
+        chunk = next(row for row in bundle["items"] if row["chunk"]["chunk_id"] == "chunk_ok")
+        self.assertEqual(chunk["assessment"]["status"], "flagged")
+        self.assertTrue(chunk["effective_indexing_eligible"])
+        self.assertIn("blocking issue on this page", chunk["assessment"]["search_warning"])
+        self.assertIn(
+            "chunk_ok",
+            {row["chunk_id"] for row in self.service.get_indexable_chunks(run_id)},
+        )
+
     def test_visual_review_page_adds_warning_without_blocking_clean_chunk(self):
         self.items[0]["extraction_verification"] = {
             "backend": "PyMuPDF",
