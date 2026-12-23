@@ -186,6 +186,7 @@ class LegalDocumentIndexingService:
         override = item.get("human_override")
         quality = {
             "quality_run_id": manifest["quality_run_id"],
+            "preparation_run_id": manifest["preparation_run_id"],
             "policy_id": manifest["policy_id"],
             "policy_version": manifest["policy_version"],
             "status": assessment["status"],
