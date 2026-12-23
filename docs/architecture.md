@@ -134,7 +134,7 @@ flowchart TD
 | Document preparation worker | Converts extracted structure into prepared chunks with source references. |
 | Chunk quality service | Combines deterministic chunk checks with page-level extraction severity: blocking findings require review; visual-only findings remain warnings. |
 | Review workflow | Requires an explicit human decision for flagged chunks: keep searchable with a warning, or quarantine. |
-| Legal indexing service | Adds auto-cleared chunks and flagged chunks explicitly kept searchable to matter-scoped retrieval stores. |
+| Legal indexing service | Adds eligible chunks to matter-scoped retrieval stores, verifies Qdrant and persists an active BM25 snapshot. Failed/interrupted attempts remain auditable and require reconciliation before the index is considered current. |
 
 ### Provenance and review boundary
 
