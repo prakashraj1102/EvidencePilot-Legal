@@ -9,7 +9,11 @@ from typing import Any
 
 from evidencepilot.document_indexing import DocumentIndexingService
 from evidencepilot.document_review import DocumentChunkReviewService
-from evidencepilot.legal_chunk_quality import LegalChunkQualityService
+from evidencepilot.legal_chunk_quality import (
+    POLICY_ID,
+    POLICY_VERSION,
+    LegalChunkQualityService,
+)
 
 LEGAL_QDRANT_PATH = Path("data/qdrant_evidencepilot_legal")
 LEGAL_QDRANT_COLLECTION = "evidencepilot_legal_v1"
@@ -209,6 +213,11 @@ class LegalDocumentIndexingService:
             raise LegalIndexingError("Quality assessment does not belong to this matter/document.")
         if manifest.get("status") != "completed":
             raise LegalIndexingError("Only completed quality assessments can be indexed.")
+        if manifest.get("policy_id") != POLICY_ID or manifest.get("policy_version") != POLICY_VERSION:
+            raise LegalIndexingError(
+                "This quality assessment uses an outdated quality policy. Reassess the document "
+                "before indexing it."
+            )
         if not bundle["items"]:
             raise LegalIndexingError("The quality assessment contains no prepared chunks.")
 
