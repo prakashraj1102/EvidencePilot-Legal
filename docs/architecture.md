@@ -140,6 +140,10 @@ flowchart TD
 
 The design preserves links from indexed chunks back to their source document and physical PDF page, along with source offsets and table structure where available. For Docling runs, the independent PyMuPDF cross-check is attached to each physical page and inherited by every chunk on that page. A blocking page finding makes those chunks flagged and holds them out of the index until a reviewer explicitly keeps them searchable or quarantines them. A visual-review finding that is not blocking adds a warning but does not by itself prevent an otherwise auto-cleared chunk from indexing. Missing or unrecognized verification severity is treated as requiring review. Automatically quarantined chunks remain excluded.
 
+### Index update and recovery
+
+An index run is recorded as running before Qdrant is changed, then marked completed only after point-set verification, a dense-search smoke test, and publication of the BM25 source/token manifest. Exceptions are recorded as failed; a process that stops abruptly can leave a run marked running. A partial Qdrant update can temporarily differ from the last completed BM25 snapshot. Retrieval validates the Qdrant point set and payload against the active corpus and fails closed rather than knowingly serving a mixed index. The indexing screen surfaces a newer failed/running attempt as recovery required. Re-running the current eligibility snapshot is the recovery operation: deterministic point IDs allow upsert to converge, stale document points are removed after upsert, and the full point set is verified before the new run is marked complete. When no chunks are eligible, a successful exclusion marker and Qdrant point removal resolve the document's search state.
+
 ## 4. Question-answering workflow
 
 The complete provider-aware workflow is shown in the high-level component diagram in Section 2. The responsibilities below explain the individual stages.
