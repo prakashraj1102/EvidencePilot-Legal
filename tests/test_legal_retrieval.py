@@ -182,3 +182,55 @@ def test_manager_invalidates_retrieval_when_index_signature_changes(monkeypatch,
     assert first._closed
     assert len(created) == 2
     manager.close()
+
+
+
+def test_retrieval_rejects_and_closes_corpus_from_an_old_quality_policy():
+    from evidencepilot.legal_chunk_quality import POLICY_ID, POLICY_VERSION
+
+    stale_retriever = FakeRetriever([])
+    stale_retriever.corpus_records = [{
+        "document_id": "doc_old",
+        "source_filename": "old_policy.pdf",
+        "automatic_review": {
+            "quality_assessment": {
+                "policy_id": POLICY_ID,
+                "policy_version": "1.0.0",
+            }
+        },
+    }]
+    service = LegalRetrievalService("/tmp/project", "matter_123")
+    service.retriever = stale_retriever
+    service._owns_retriever = True
+
+    with pytest.raises(RuntimeError, match="older or missing quality-policy"):
+        service._validate_quality_policy(stale_retriever)
+
+    assert stale_retriever.closed
+    assert service.retriever is None
+    service.close()
+
+
+def test_retrieval_accepts_corpus_from_current_quality_policy():
+    from evidencepilot.legal_chunk_quality import POLICY_ID, POLICY_VERSION
+
+    current_retriever = FakeRetriever([])
+    current_retriever.corpus_records = [{
+        "document_id": "doc_current",
+        "source_filename": "current_policy.pdf",
+        "automatic_review": {
+            "quality_assessment": {
+                "policy_id": POLICY_ID,
+                "policy_version": POLICY_VERSION,
+            }
+        },
+    }]
+    service = LegalRetrievalService("/tmp/project", "matter_123")
+    service.retriever = current_retriever
+    service._owns_retriever = True
+
+    service._validate_quality_policy(current_retriever)
+
+    assert service.retriever is current_retriever
+    assert not current_retriever.closed
+    service.close()
