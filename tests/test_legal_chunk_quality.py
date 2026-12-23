@@ -74,15 +74,18 @@ class LegalChunkQualityTests(unittest.TestCase):
             "auto_cleared": 1, "flagged": 3, "quarantined": 1
         })
 
-    def test_flagged_chunks_are_indexable_by_default_with_warning(self):
+    def test_flagged_chunks_are_held_out_by_default_with_warning(self):
         manifest = self.service.assess_preparation("prep_001")
         bundle = self.service.get_assessment_bundle(manifest["quality_run_id"])
         indexable = self.service.get_indexable_chunks(manifest["quality_run_id"])
-        self.assertEqual(len(indexable), 4)
-        flagged = next(row for row in indexable if row["chunk_id"] == "chunk_short")
-        self.assertEqual(flagged["quality_assessment"]["status"], "flagged")
-        self.assertIn("Quality warning:", flagged["quality_assessment"]["search_warning"])
-        self.assertTrue(bundle["manifest"]["flagged_chunks_searchable_by_default"])
+        self.assertEqual(len(indexable), 1)
+        self.assertEqual({row["chunk_id"] for row in indexable}, {"chunk_ok"})
+        flagged = next(row for row in bundle["items"] if row["chunk"]["chunk_id"] == "chunk_short")
+        self.assertEqual(flagged["assessment"]["status"], "flagged")
+        self.assertFalse(flagged["effective_indexing_eligible"])
+        self.assertIn("Quality warning:", flagged["assessment"]["search_warning"])
+        self.assertFalse(bundle["manifest"]["flagged_chunks_searchable_by_default"])
+        self.assertEqual(bundle["manifest"]["human_review_scope"], "flagged_chunks_only")
 
     def test_quarantined_chunks_are_excluded(self):
         manifest = self.service.assess_preparation("prep_001")
