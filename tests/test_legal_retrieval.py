@@ -251,6 +251,9 @@ def test_retrieval_accepts_corpus_from_current_quality_policy():
             "quality_assessment": {
                 "policy_id": POLICY_ID,
                 "policy_version": POLICY_VERSION,
+                "human_review_required": False,
+                "effective_indexing_eligible": True,
+                "human_override": None,
             }
         },
     }]
