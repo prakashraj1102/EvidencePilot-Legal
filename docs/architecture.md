@@ -22,8 +22,9 @@ flowchart TB
         PDF[PyMuPDF worker - alternative]
         PREP[Document preparation worker]
         QC[Automated chunk quality assessment]
-        REV[Human review: approve or quarantine]
+        REV[Human review of flagged chunks: keep searchable or quarantine]
         IDX[Legal indexing service]
+        QRT[Excluded from indexing]
         VDB[(Local Qdrant collection)]
         BM25[(BM25 retrieval data)]
 
@@ -32,8 +33,12 @@ flowchart TB
         EX -. alternative backend .-> PDF
         DOC --> PREP
         PDF --> PREP
-        PREP --> QC --> REV
-        REV -->|approved and eligible| IDX
+        PREP --> QC
+        QC -->|auto-cleared| IDX
+        QC -->|flagged: held pending review| REV
+        QC -->|quarantined| QRT
+        REV -->|keep searchable| IDX
+        REV -->|quarantine| QRT
         IDX --> VDB
         IDX --> BM25
     end
@@ -104,12 +109,15 @@ flowchart TD
     C --> D[Extract PDF content and structure]
     D --> E[Prepare legal-aware chunks]
     E --> F[Attach provenance and table context]
-    F --> G[Automated quality assessment]
-    G --> H{Human review decision}
-    H -->|Approve| I[Eligible for indexing]
-    H -->|Quarantine| J[Excluded from indexing]
-    I --> K[Build/update matter-scoped index]
-    K --> L[(Qdrant + BM25 data)]
+    F --> G{Automated quality classification}
+    G -->|Auto-cleared| H[Eligible by policy]
+    G -->|Flagged| I[Held pending human review]
+    G -->|Quarantined| J[Excluded from indexing]
+    I --> K{Reviewer decision}
+    K -->|Keep searchable| H
+    K -->|Quarantine| J
+    H --> L[Build/update matter-scoped index]
+    L --> M[(Qdrant + BM25 data)]
 ```
 
 ### Main responsibilities
@@ -123,13 +131,13 @@ flowchart TD
 | Docling worker | Default PDF extraction backend in the current launcher. |
 | PyMuPDF worker | Retained alternative extraction backend and compatibility path. |
 | Document preparation worker | Converts extracted structure into prepared chunks with source references. |
-| Chunk quality service | Evaluates chunk quality and records warnings/metadata for review. |
-| Review workflow | Allows a human to approve or quarantine prepared content. |
+| Chunk quality service | Evaluates chunks and classifies them as auto-cleared, flagged, or quarantined. |
+| Review workflow | Requires an explicit human decision for flagged chunks: keep searchable with a warning, or quarantine. |
 | Legal indexing service | Adds eligible approved chunks to matter-scoped retrieval stores. |
 
 ### Provenance and review boundary
 
-The design aims to preserve links from indexed chunks back to their source document and physical PDF page, along with source offsets and table structure where available. Automated quality assessment does not itself constitute approval: human review is a separate step before content is eligible for indexing.
+The design preserves links from indexed chunks back to their source document and physical PDF page, along with source offsets and table structure where available. Auto-cleared chunks are eligible under the deterministic quality policy; this is not human approval. Flagged chunks are held out of the index until a reviewer explicitly keeps them searchable or quarantines them. Automatically quarantined chunks remain excluded.
 
 ## 4. Question-answering workflow
 
@@ -183,7 +191,7 @@ The two environments are separate intentionally. The paths above describe the cu
 ## 6. Data boundaries
 
 - **Matter boundary:** document workspaces and retrieval are associated with a selected matter.
-- **Review boundary:** content is not intended to become index-eligible solely because extraction or automated quality assessment succeeded; the review workflow provides an approval/quarantine step.
+- **Review boundary:** auto-cleared chunks are eligible under the stated deterministic policy; flagged chunks remain ineligible until an explicit human decision; quarantined chunks are excluded.
 - **Source boundary:** answers can cite only the evidence provided to the model. The application checks that the cited source IDs are valid.
 - **Cloud boundary:** Phi-4-mini runs locally. Gemini receives the question and selected passages only after the user agrees to share them.
 - **Provider boundary:** the application does not automatically switch to another model when a provider fails.
