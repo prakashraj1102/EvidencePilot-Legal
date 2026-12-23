@@ -168,6 +168,7 @@ class LegalRetrievalService:
             return
 
         invalid_chunks: dict[str, str] = {}
+        review_state_cache: dict[tuple[str, str, str], str | None] = {}
         for row in records:
             automatic_review = row.get("automatic_review")
             if not isinstance(automatic_review, dict):
@@ -192,7 +193,16 @@ class LegalRetrievalService:
                 else:
                     reason = self._current_review_state_error(row, automatic_review, assessment)
             else:
-                reason = self._current_review_state_error(row, automatic_review, assessment)
+                state_key = (
+                    str(row.get("document_id") or ""),
+                    str(assessment.get("preparation_run_id") or ""),
+                    str(assessment.get("quality_run_id") or ""),
+                )
+                if state_key not in review_state_cache:
+                    review_state_cache[state_key] = self._current_review_state_error(
+                        row, automatic_review, assessment
+                    )
+                reason = review_state_cache[state_key]
 
             if reason:
                 invalid_chunks[document] = reason
