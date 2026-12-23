@@ -11,7 +11,7 @@ from typing import Any
 from evidencepilot.document_review import DocumentChunkReviewService
 
 POLICY_ID = "evidencepilot_legal_chunk_quality"
-POLICY_VERSION = "1.0.0"
+POLICY_VERSION = "1.1.0"
 MIN_SHORT_TOKENS = 20
 MIN_OCR_CONFIDENCE = 0.85
 HUMAN_REVIEW_REQUIRED_FLAGS = frozenset({
@@ -201,7 +201,7 @@ class LegalChunkQualityService:
         ):
             _write(output / outputs[key], rows)
         manifest = {
-            "schema_version": "1.0", "quality_run_id": run_id,
+            "schema_version": "1.1", "quality_run_id": run_id,
             "workspace_id": self.workspace_id, "document_id": document["document_id"],
             "source_sha256": document["source_sha256"], "preparation_run_id": preparation_run_id,
             "policy_id": POLICY_ID, "policy_version": POLICY_VERSION, "created_at_utc": created,
