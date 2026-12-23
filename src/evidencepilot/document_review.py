@@ -408,6 +408,27 @@ class DocumentChunkReviewService:
         pages = _read_jsonl(pages_path)
         if len(pages) != int(doc["page_count"]):
             raise ReviewError("Extraction page file row count does not match the registered PDF.")
+        hybrid_report = extraction_report.get("hybrid_verification")
+        hybrid_verification_enabled = "hybrid_verification" in extraction_report
+        if hybrid_verification_enabled and not isinstance(hybrid_report, dict):
+            raise ReviewError("Extraction hybrid-verification report is invalid.")
+
+        def reported_pages(field: str) -> set[int]:
+            values = (hybrid_report or {}).get(field, [])
+            if not isinstance(values, list):
+                raise ReviewError(f"Extraction hybrid-verification field {field} is invalid.")
+            try:
+                page_numbers = {int(value) for value in values}
+            except (TypeError, ValueError) as exc:
+                raise ReviewError(f"Extraction hybrid-verification field {field} is invalid.") from exc
+            if any(value < 1 or value > int(doc["page_count"]) for value in page_numbers):
+                raise ReviewError(f"Extraction hybrid-verification field {field} contains an invalid page.")
+            return page_numbers
+
+        blocking_verification_pages = reported_pages(
+            "pages_blocking_indexing_pending_manual_check"
+        )
+        visual_review_pages = reported_pages("pages_needing_visual_review")
         page_map: dict[int, dict[str, Any]] = {}
         for page in pages:
             page_number = int(page.get("page_number_physical", 0))
@@ -446,7 +467,44 @@ class DocumentChunkReviewService:
                 raise ReviewError(f"Chunk {chunk_id} violates its recorded token limit.")
             start = int(chunk.get("start_char_on_page", -1))
             end = int(chunk.get("end_char_on_page", -1))
-            page_text = str(page_map[page_number].get("normalized_text") or "")
+            page_record = page_map[page_number]
+            page_text = str(page_record.get("normalized_text") or "")
+            extraction_verification = page_record.get("pymupdf_verification")
+            if hybrid_verification_enabled:
+                if not isinstance(extraction_verification, dict):
+                    extraction_verification = {
+                        "backend": (hybrid_report or {}).get("backend", "unknown"),
+                        "status": "verification_metadata_missing",
+                        "severity": "blocking_review",
+                        "flags": ["page_verification_metadata_missing"],
+                    }
+                else:
+                    extraction_verification = dict(extraction_verification)
+                verification_flags = list(extraction_verification.get("flags") or [])
+                if page_number in blocking_verification_pages:
+                    extraction_verification["severity"] = "blocking_review"
+                    if "report_marks_page_blocking_review" not in verification_flags:
+                        verification_flags.append("report_marks_page_blocking_review")
+                elif (
+                    page_number in visual_review_pages
+                    and extraction_verification.get("severity") == "no_threshold_alert"
+                ):
+                    extraction_verification["severity"] = "visual_review"
+                    if "report_marks_page_visual_review" not in verification_flags:
+                        verification_flags.append("report_marks_page_visual_review")
+                extraction_verification["flags"] = verification_flags
+            elif extraction_verification is not None and not isinstance(extraction_verification, dict):
+                extraction_verification = {
+                    "backend": "unknown",
+                    "status": "verification_metadata_invalid",
+                    "severity": "blocking_review",
+                    "flags": ["page_verification_metadata_invalid"],
+                }
+            reference_render = page_record.get("pymupdf_reference_render")
+            reference_render_path = (
+                self._safe_file(str(reference_render), extraction_dir)
+                if reference_render else None
+            )
             if start < 0 or end <= start or end > len(page_text):
                 raise ReviewError(f"Chunk {chunk_id} has invalid source character offsets.")
             source_slice = page_text[start:end]
@@ -488,6 +546,10 @@ class DocumentChunkReviewService:
                 "source_page_excerpt": page_text[excerpt_start:excerpt_end],
                 "source_page_excerpt_start_char": excerpt_start,
                 "source_page_text_length": len(page_text),
+                "extraction_verification": extraction_verification,
+                "pymupdf_reference_render": (
+                    str(reference_render_path) if reference_render_path else None
+                ),
             })
 
         with self._connection() as connection:
