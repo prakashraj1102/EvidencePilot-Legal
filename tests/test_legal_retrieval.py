@@ -392,7 +392,7 @@ def test_retrieval_rejects_chunk_override_that_differs_from_review_history(tmp_p
         "notes": "Checked against the original PDF page.",
     }
     (run_dir / "human_overrides.jsonl").write_text(
-        json.dumps(override) + "\\n", encoding="utf-8"
+        json.dumps(override) + "\n", encoding="utf-8"
     )
 
     retriever = FakeRetriever([])
