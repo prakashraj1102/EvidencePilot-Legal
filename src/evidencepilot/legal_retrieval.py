@@ -1,6 +1,7 @@
 """Matter-scoped hybrid retrieval and lightweight indexed-corpus access."""
 from __future__ import annotations
 
+import json
 import re
 from contextlib import contextmanager
 from pathlib import Path
@@ -9,7 +10,11 @@ from typing import Any, Iterator
 
 from .library_retrieval import LibraryHybridRetriever, library_index_signature
 from .reranking import CrossEncoderReranker
-from .legal_indexing import LEGAL_QDRANT_COLLECTION, LEGAL_QDRANT_PATH
+from .legal_indexing import (
+    LEGAL_QDRANT_COLLECTION,
+    LEGAL_QDRANT_PATH,
+    LegalDocumentIndexingService,
+)
 from .legal_chunk_quality import POLICY_ID, POLICY_VERSION
 
 
@@ -75,8 +80,82 @@ class LegalRetrievalService:
             self._validate_quality_policy(self.retriever)
         return self.retriever
 
+    def _current_review_state_error(
+        self, row: dict[str, Any], automatic_review: dict[str, Any],
+        assessment: dict[str, Any],
+    ) -> str | None:
+        """Return an error when an index no longer matches its latest quality decisions."""
+        document_id = str(row.get("document_id") or "")
+        preparation_run_id = assessment.get("preparation_run_id")
+        quality_run_id = assessment.get("quality_run_id")
+        if not document_id or not isinstance(preparation_run_id, str) or not isinstance(quality_run_id, str):
+            return "quality assessment identity is missing"
+
+        quality_root = (
+            self.project_root / "data" / "workspaces" / self.workspace_id / "quality_assessments"
+        ).resolve()
+        run_parent = (quality_root / document_id / preparation_run_id).resolve()
+        if not run_parent.is_relative_to(quality_root) or not run_parent.is_dir():
+            return "quality assessment history is missing"
+
+        manifests = []
+        for manifest_path in run_parent.glob("*/assessment_manifest.json"):
+            resolved = manifest_path.resolve()
+            if not resolved.is_relative_to(quality_root):
+                return "quality assessment path is invalid"
+            try:
+                manifest = json.loads(resolved.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                return "quality assessment history is invalid"
+            if not isinstance(manifest, dict):
+                return "quality assessment history is invalid"
+            manifests.append((resolved, manifest))
+
+        if not manifests:
+            return "quality assessment history is missing"
+        manifest_path, current_manifest = max(
+            manifests,
+            key=lambda item: str(item[1].get("created_at_utc") or ""),
+        )
+        if (
+            current_manifest.get("workspace_id") != self.workspace_id
+            or current_manifest.get("document_id") != document_id
+            or current_manifest.get("preparation_run_id") != preparation_run_id
+            or current_manifest.get("status") != "completed"
+        ):
+            return "current quality assessment identity is invalid"
+        if current_manifest.get("quality_run_id") != quality_run_id:
+            return "a newer quality assessment exists"
+        if (
+            current_manifest.get("policy_id") != POLICY_ID
+            or current_manifest.get("policy_version") != POLICY_VERSION
+        ):
+            return "latest quality assessment uses an outdated policy"
+        if row.get("source_sha256") != current_manifest.get("source_sha256"):
+            return "quality assessment source does not match the indexed document"
+
+        overrides_path = manifest_path.parent / "human_overrides.jsonl"
+        overrides = []
+        try:
+            with overrides_path.open("r", encoding="utf-8") as handle:
+                for line in handle:
+                    if line.strip():
+                        event = json.loads(line)
+                        if not isinstance(event, dict):
+                            return "reviewer decision history is invalid"
+                        overrides.append(event)
+        except (OSError, json.JSONDecodeError):
+            return "reviewer decision history is missing or invalid"
+
+        current_policy_id = LegalDocumentIndexingService._policy_id(
+            current_manifest, overrides
+        )
+        if automatic_review.get("policy_id") != current_policy_id:
+            return "reviewer decisions changed since indexing"
+        return None
+
     def _validate_quality_policy(self, retriever: Any) -> None:
-        """Fail closed when active indexes were produced under an older quality policy."""
+        """Fail closed when an active index differs from current quality or review state."""
         records = getattr(retriever, "corpus_records", None)
         if not isinstance(records, list):
             return
@@ -92,14 +171,19 @@ class LegalRetrievalService:
                 assessment.get("policy_id") != POLICY_ID
                 or assessment.get("policy_version") != POLICY_VERSION
             ):
-                invalid_chunks[document] = "older or missing quality-policy assessment"
+                reason = "older or missing quality-policy assessment"
             elif assessment.get("effective_indexing_eligible") is not True:
-                invalid_chunks[document] = "chunk is not eligible under its recorded quality decision"
+                reason = "chunk is not eligible under its recorded quality decision"
             elif (
                 assessment.get("human_review_required")
                 and (assessment.get("human_override") or {}).get("decision") != "keep_searchable"
             ):
-                invalid_chunks[document] = "required reviewer decision is missing"
+                reason = "required reviewer decision is missing"
+            else:
+                reason = self._current_review_state_error(row, automatic_review, assessment)
+
+            if reason:
+                invalid_chunks[document] = reason
 
         if invalid_chunks:
             try:
