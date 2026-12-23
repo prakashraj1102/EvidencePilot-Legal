@@ -10,9 +10,9 @@ EvidencePilot Legal organizes legal PDFs by matter, prepares source-traceable pa
 
 - **Matter workspaces:** create and manage separate workspaces for civil, property, criminal, family, commercial, consumer, employment, and other matters.
 - **PDF registration:** validate uploaded PDFs, enforce the 50 MB per-file limit in the current UI, and preserve the original uploaded file unchanged.
-- **Document extraction:** use Docling by default, with a PyMuPDF extraction worker retained as an alternative. Extracted content retains physical-page provenance.
+- **Document extraction:** use Docling by default, with a PyMuPDF extraction worker retained as an alternative. Docling pages are independently cross-checked with PyMuPDF; page severity and physical-page provenance are retained without replacing the primary extracted text.
 - **Legal-aware preparation:** create structure-aware chunks, preserving source offsets and table relationships such as headers, rows, and cells.
-- **Quality controls:** assess prepared chunks deterministically. Auto-cleared chunks are eligible by policy; flagged chunks remain out of the index until a reviewer explicitly keeps them searchable or quarantines them. Hard-quarantined chunks are excluded.
+- **Quality controls:** assess prepared chunks and carry page-level extraction checks into indexing eligibility. Auto-cleared chunks are eligible by policy; chunks on pages with blocking extraction findings, and other flagged chunks, remain out of the index until a reviewer explicitly keeps them searchable or quarantines them. Visual-only extraction findings remain visible warnings; hard-quarantined chunks are excluded.
 - **Matter-scoped indexing:** index auto-cleared content and flagged content explicitly kept searchable, using local Qdrant and BM25 retrieval data.
 - **Hybrid retrieval:** combine dense retrieval and BM25 using Reciprocal Rank Fusion (RRF), followed by cross-encoder reranking.
 - **Identifier lookup:** use a deterministic document-wide lookup path for supported identifier queries, with identifier-type checks intended to avoid confusing different reference types.
