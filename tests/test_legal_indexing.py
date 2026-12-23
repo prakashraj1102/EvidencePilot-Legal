@@ -51,7 +51,7 @@ class FakeQualityService:
             "manifest": self.manifest,
             "items": self.items,
             "overrides": list(self.overrides),
-            "counts": {"auto_cleared": 1, "flagged": 2, "quarantined": 1},
+            "counts": {"auto_cleared": 1, "flagged": 3, "quarantined": 1},
         }
 
 
