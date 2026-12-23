@@ -159,6 +159,22 @@ class LegalRetrievalService:
         )
         if automatic_review.get("policy_id") != current_policy_id:
             return "reviewer decisions changed since indexing"
+
+        chunk_id = row.get("chunk_id")
+        chunk_overrides = [
+            event for event in overrides if event.get("chunk_id") == chunk_id
+        ]
+        latest_override = chunk_overrides[-1] if chunk_overrides else None
+        recorded_override = assessment.get("human_override")
+        if latest_override is None:
+            if recorded_override is not None:
+                return "indexed chunk contains an unrecorded reviewer decision"
+        elif (
+            not isinstance(recorded_override, dict)
+            or recorded_override.get("event_id") != latest_override.get("event_id")
+            or recorded_override.get("decision") != latest_override.get("decision")
+        ):
+            return "indexed chunk reviewer decision differs from the latest review event"
         return None
 
     def _validate_quality_policy(self, retriever: Any) -> None:
