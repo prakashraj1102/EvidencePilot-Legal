@@ -53,9 +53,9 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
 class LegalDocumentIndexingService:
     """Bridge quality-assessed legal chunks into the existing validated indexer.
 
-    Eligible chunks (auto-cleared and flagged unless manually quarantined) are
-    represented by an automatic review snapshot. The existing DocumentIndexingService
-    then performs all tokenizer validation, embeddings, Qdrant writes and BM25 snapshots.
+    Auto-cleared chunks and flagged chunks explicitly kept searchable are represented
+    by an automatic review snapshot. Unresolved flagged chunks are held out; the existing
+    DocumentIndexingService then handles validation, embeddings, Qdrant and BM25 writes.
     """
 
     def __init__(
@@ -150,6 +150,14 @@ class LegalDocumentIndexingService:
             reason = "other"
             reviewer_note = str(override.get("notes") or "No additional reviewer note.").strip()
             notes = f"Reviewer quarantine of flagged chunk: {reviewer_note}"
+        elif status == "flagged" and not override:
+            decision = "quarantined"
+            reason = "other"
+            flags = "; ".join(row.get("message", "") for row in assessment.get("flags", []))
+            notes = (
+                "Flagged chunk held out of indexing pending explicit human review: "
+                f"{flags or 'quality policy'}"
+            )
         else:
             decision = "quarantined"
             reasons = assessment.get("quarantine_reasons") or []
