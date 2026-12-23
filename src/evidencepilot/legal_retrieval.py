@@ -143,6 +143,8 @@ class LegalRetrievalService:
                         event = json.loads(line)
                         if (
                             not isinstance(event, dict)
+                            or not isinstance(event.get("event_id"), str)
+                            or not isinstance(event.get("chunk_id"), str)
                             or event.get("workspace_id") != self.workspace_id
                             or event.get("quality_run_id") != quality_run_id
                             or event.get("decision") not in {"keep_searchable", "quarantine"}
