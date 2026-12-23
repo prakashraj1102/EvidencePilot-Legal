@@ -276,7 +276,8 @@ class LegalDocumentIndexingService:
         # A failed first indexing attempt can leave partial Qdrant points even
         # though no completed index run exists. Reconcile any existing local
         # collection, not only collections with a previous completed run.
-        if self.indexer.qdrant_path.exists():
+        qdrant_path = getattr(self.indexer, "qdrant_path", None)
+        if qdrant_path is not None and Path(qdrant_path).exists():
             client = None
             try:
                 client, qmodels = self.indexer._load_qdrant()
