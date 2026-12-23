@@ -74,15 +74,45 @@ class LegalChunkQualityTests(unittest.TestCase):
             "auto_cleared": 1, "flagged": 3, "quarantined": 1
         })
 
-    def test_flagged_chunks_are_indexable_by_default_with_warning(self):
+    def test_short_chunks_are_searchable_but_integrity_and_ocr_flags_require_review(self):
         manifest = self.service.assess_preparation("prep_001")
         bundle = self.service.get_assessment_bundle(manifest["quality_run_id"])
         indexable = self.service.get_indexable_chunks(manifest["quality_run_id"])
-        self.assertEqual(len(indexable), 4)
-        flagged = next(row for row in indexable if row["chunk_id"] == "chunk_short")
-        self.assertEqual(flagged["quality_assessment"]["status"], "flagged")
-        self.assertIn("Quality warning:", flagged["quality_assessment"]["search_warning"])
-        self.assertTrue(bundle["manifest"]["flagged_chunks_searchable_by_default"])
+        indexed_ids = {row["chunk_id"] for row in indexable}
+        items = {row["chunk"]["chunk_id"]: row for row in bundle["items"]}
+
+        self.assertEqual(indexed_ids, {"chunk_ok", "chunk_short"})
+        short = next(row for row in indexable if row["chunk_id"] == "chunk_short")
+        self.assertEqual(short["quality_assessment"]["status"], "flagged")
+        self.assertIn("Quality warning:", short["quality_assessment"]["search_warning"])
+        self.assertFalse(items["chunk_short"]["assessment"]["human_review_required"])
+        self.assertTrue(items["chunk_corrupt"]["assessment"]["human_review_required"])
+        self.assertTrue(items["chunk_ocr"]["assessment"]["human_review_required"])
+        self.assertFalse(items["chunk_corrupt"]["effective_indexing_eligible"])
+        self.assertFalse(items["chunk_ocr"]["effective_indexing_eligible"])
+        self.assertEqual(bundle["manifest"]["review_required_chunk_count"], 2)
+        self.assertEqual(
+            bundle["manifest"]["flag_policy"]["short_chunk"],
+            "indexable_with_warning",
+        )
+
+    def test_high_risk_flag_becomes_eligible_only_after_reviewer_keeps_it(self):
+        manifest = self.service.assess_preparation("prep_001")
+        run_id = manifest["quality_run_id"]
+        before = self.service.get_assessment_bundle(run_id)
+        corrupt = next(row for row in before["items"] if row["chunk"]["chunk_id"] == "chunk_corrupt")
+        self.assertFalse(corrupt["effective_indexing_eligible"])
+
+        after = self.service.record_human_decision(
+            run_id, "chunk_corrupt", "keep_searchable",
+            notes="Compared against the original source page.",
+        )
+        reviewed = next(row for row in after["items"] if row["chunk"]["chunk_id"] == "chunk_corrupt")
+        self.assertTrue(reviewed["effective_indexing_eligible"])
+        self.assertIn(
+            "chunk_corrupt",
+            {row["chunk_id"] for row in self.service.get_indexable_chunks(run_id)},
+        )
 
     def test_quarantined_chunks_are_excluded(self):
         manifest = self.service.assess_preparation("prep_001")
