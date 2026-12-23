@@ -191,6 +191,7 @@ class LegalChunkQualityTests(unittest.TestCase):
         for chunk in review_required:
             assessment = by_id[chunk["chunk_id"]]
             assessment.pop("human_review_required", None)
+            assessment["policy_version"] = "1.0.0"
             assessment["indexing_eligible_by_default"] = True
             chunk["quality_assessment"] = assessment
 
@@ -210,8 +211,13 @@ class LegalChunkQualityTests(unittest.TestCase):
 
         bundle = self.service.get_assessment_bundle(manifest["quality_run_id"])
         self.assertEqual(len(bundle["items"]), 5)
-        self.assertTrue(all(item["effective_indexing_eligible"] for item in bundle["items"]
-                            if item["assessment"]["status"] == "flagged"))
+        self.assertTrue(
+            all(
+                item["effective_indexing_eligible"]
+                for item in bundle["items"]
+                if item["assessment"]["status"] == "flagged"
+            )
+        )
 
     def test_manifest_workspace_mismatch_is_rejected(self):
         manifest = self.service.assess_preparation("prep_001")
