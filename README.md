@@ -35,7 +35,7 @@ The application has two main workflows: document ingestion and question answerin
 
 ### Quality-policy version changes
 
-When the quality policy changes, documents indexed under an older policy must be reassessed and re-indexed before they can be searched. The application fails closed rather than serving passages whose eligibility has not been checked against the current policy. Original PDFs and prior assessment/index snapshots are preserved; do not delete the local Qdrant store to complete this update.
+When the quality policy changes, a new assessment is created, or a reviewer changes a decision, affected documents must be re-indexed before they can be searched. The application fails closed rather than serving passages whose eligibility does not match the latest assessment and reviewer decisions. Original PDFs and prior assessment/index snapshots are preserved; do not delete the local Qdrant store to complete this update.
 
 ### Question answering at a glance
 
