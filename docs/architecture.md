@@ -2,9 +2,9 @@
 
 ## 1. System overview
 
-EvidencePilot Legal has two primary paths that share a matter-scoped workspace and approved document index:
+EvidencePilot Legal has two primary paths that share a matter-scoped workspace and eligible document index:
 
-- **Ingestion path:** turns uploaded PDFs into reviewed, source-traceable chunks and indexes only eligible approved content.
+- **Ingestion path:** turns uploaded PDFs into source-traceable chunks and indexes auto-cleared content plus flagged content explicitly kept searchable by a reviewer.
 - **Question-answering path:** retrieves evidence within the selected matter, generates a locally hosted answer, and validates source references.
 
 ## 2. High-level component diagram
