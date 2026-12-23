@@ -73,6 +73,7 @@ class LegalChunkQualityTests(unittest.TestCase):
         self.assertEqual(manifest["counts"], {
             "auto_cleared": 1, "flagged": 3, "quarantined": 1
         })
+        self.assertEqual(manifest["policy_version"], "1.1.0")
 
     def test_flagged_chunks_are_held_out_by_default_with_warning(self):
         manifest = self.service.assess_preparation("prep_001")
