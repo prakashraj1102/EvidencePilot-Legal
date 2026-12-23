@@ -180,10 +180,10 @@ def render_quality_assessment(st, service, preparation: dict) -> None:
                     f"{chunk.get('token_count_exact', 'Unknown')} tokens**"
                 )
                 st.text(chunk.get("text", ""))
-                assessment = row["assessment"]
+                assessment = item["assessment"]
                 if assessment.get("search_warning"):
                     st.warning(assessment["search_warning"])
-                reference_render = row.get("pymupdf_reference_render")
+                reference_render = item.get("pymupdf_reference_render")
                 if reference_render:
                     render_path = service.project_root / reference_render
                     if render_path.is_file():
@@ -195,7 +195,7 @@ def render_quality_assessment(st, service, preparation: dict) -> None:
                     else:
                         st.warning("Reference render is unavailable. Inspect the original PDF page.")
                 with st.expander(f"Original page context · {chunk['chunk_id']}"):
-                    st.text(row["source_page_excerpt"])
+                    st.text(item["source_page_excerpt"])
 
     quarantined_total = len(policy_quarantined) + len(reviewer_quarantined)
     if quarantined_total:
