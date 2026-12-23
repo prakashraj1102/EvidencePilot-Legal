@@ -222,6 +222,16 @@ class LegalChunkQualityTests(unittest.TestCase):
             )
         )
 
+    def test_manifest_rejects_assessment_policy_version_mismatch(self):
+        manifest = self.service.assess_preparation("prep_001")
+        run_dir, _ = self.service._run(manifest["quality_run_id"])
+        path = run_dir / "assessment_manifest.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["policy_version"] = "1.0.0"
+        path.write_text(json.dumps(data), encoding="utf-8")
+        with self.assertRaisesRegex(QualityAssessmentError, "policy metadata differs"):
+            self.service.get_assessment_bundle(manifest["quality_run_id"])
+
     def test_manifest_workspace_mismatch_is_rejected(self):
         manifest = self.service.assess_preparation("prep_001")
         run_dir, _ = self.service._run(manifest["quality_run_id"])
