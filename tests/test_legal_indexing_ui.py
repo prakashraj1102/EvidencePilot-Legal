@@ -117,7 +117,7 @@ class LegalIndexingUITests(unittest.TestCase):
 
         self.assertTrue(any("Qdrant may contain a partial update" in item for item in st.errors))
         self.assertIn("Retry indexing and reconcile search state", st.buttons)
-        self.assertIn("Incomplete indexing attempts", st.expanders)
+        self.assertIn("Unresolved indexing attempt", st.expanders)
         self.assertTrue(any("Injected partial upsert failure" in item for item in st.warnings))
 
 
