@@ -11,6 +11,8 @@ def _render_flagged_chunk(st, service, bundle: dict, item: dict) -> None:
     label = (
         "Quarantined by reviewer" if override and override["decision"] == "quarantine"
         else "Kept searchable with warning" if override
+        else "Held from indexing — review required"
+        if assessment.get("human_review_required") and not item["effective_indexing_eligible"]
         else "Searchable with warning"
     )
 
@@ -36,7 +38,7 @@ def _render_flagged_chunk(st, service, bundle: dict, item: dict) -> None:
         with st.form(f"quality_review_{bundle['manifest']['quality_run_id']}_{chunk_id}"):
             choices = ["no_change", "keep_searchable", "quarantine"]
             action = st.selectbox(
-                "Optional review action",
+                "Review action",
                 choices,
                 format_func={
                     "no_change": "No change",
@@ -49,7 +51,7 @@ def _render_flagged_chunk(st, service, bundle: dict, item: dict) -> None:
                 "Reviewer note (optional)",
                 key=f"quality_note_{bundle['manifest']['quality_run_id']}_{chunk_id}",
             )
-            submitted = st.form_submit_button("Save optional review")
+            submitted = st.form_submit_button("Save review decision")
 
         if submitted and action != "no_change":
             try:
@@ -68,8 +70,9 @@ def render_quality_assessment(st, service, preparation: dict) -> None:
     st.divider()
     st.subheader("Automated quality assessment")
     st.caption(
-        "Quality checks are deterministic and run locally. Flagged chunks remain searchable "
-        "with a warning unless a reviewer quarantines them. Human review is optional."
+        "Quality checks are deterministic and run locally. Short chunks remain searchable "
+        "with a warning. Text-integrity and OCR-confidence flags are held from indexing until "
+        "a reviewer chooses to keep them searchable or quarantine them."
     )
 
     prep_id = preparation["preparation_run_id"]
@@ -83,7 +86,16 @@ def render_quality_assessment(st, service, preparation: dict) -> None:
     counts = bundle["counts"]
     items = bundle["items"]
     flagged = [row for row in items if row["assessment"]["status"] == "flagged"]
-    pending = [row for row in flagged if not row["human_override"]]
+    pending = [
+        row for row in flagged
+        if row["assessment"].get("human_review_required")
+        and not row["human_override"]
+        and not row["effective_indexing_eligible"]
+    ]
+    searchable_unreviewed = [
+        row for row in flagged
+        if row["effective_indexing_eligible"] and not row["human_override"]
+    ]
     kept = [
         row for row in flagged
         if row["human_override"] and row["human_override"]["decision"] == "keep_searchable"
@@ -105,11 +117,12 @@ def render_quality_assessment(st, service, preparation: dict) -> None:
     first[3].metric("Quarantined by policy", counts["quarantined"])
 
     st.markdown("**Current indexing status (after reviewer decisions)**")
-    second = st.columns(4)
+    second = st.columns(5)
     second[0].metric("Eligible for indexing", eligible)
-    second[1].metric("Flagged awaiting review", len(pending))
-    second[2].metric("Kept searchable with warning", len(kept))
-    second[3].metric("Quarantined by reviewer", len(reviewer_quarantined))
+    second[1].metric("Held for review", len(pending))
+    second[2].metric("Flagged searchable by policy", len(searchable_unreviewed))
+    second[3].metric("Kept searchable after review", len(kept))
+    second[4].metric("Quarantined by reviewer", len(reviewer_quarantined))
 
     st.caption(
         f"Policy: {manifest['policy_id']} · Version: {manifest['policy_version']} · "
@@ -135,17 +148,24 @@ def render_quality_assessment(st, service, preparation: dict) -> None:
             st.rerun()
 
     if pending:
-        st.markdown("#### Flagged chunks awaiting optional review")
+        st.markdown("#### Flagged chunks held pending review")
         st.warning(
-            f"{len(pending)} flagged chunk(s) are currently searchable with a warning. "
-            "Review is optional; quarantine only when the content is unsuitable."
+            f"{len(pending)} flagged chunk(s) are not eligible for indexing until a reviewer "
+            "checks the original page and chooses whether to keep the passage searchable or quarantine it."
         )
         for item in pending:
             _render_flagged_chunk(st, service, bundle, item)
     elif not flagged:
         st.success("No chunks were flagged by the current quality policy.")
     else:
-        st.success("All flagged chunks have a recorded reviewer decision.")
+        st.success("No flagged chunks are currently held pending a reviewer decision.")
+
+    if searchable_unreviewed:
+        with st.expander(
+            f"Flagged chunks searchable with warning by policy ({len(searchable_unreviewed)})"
+        ):
+            for item in searchable_unreviewed:
+                _render_flagged_chunk(st, service, bundle, item)
 
     if kept:
         with st.expander(f"Flagged chunks kept searchable with warning ({len(kept)})"):
@@ -196,6 +216,7 @@ def render_quality_assessment(st, service, preparation: dict) -> None:
 
     st.info(
         f"Currently eligible for indexing: {eligible}. "
-        "Auto-cleared chunks and flagged chunks without a quarantine override are eligible. "
-        "Actual search availability starts after indexing is implemented."
+        "Auto-cleared chunks and short-chunk flags are eligible by default. "
+        "Text-integrity and OCR-confidence flags remain excluded until a reviewer explicitly keeps them searchable. "
+        "Search availability starts after indexing is completed."
     )
