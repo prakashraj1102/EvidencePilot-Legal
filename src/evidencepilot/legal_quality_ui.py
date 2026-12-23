@@ -186,7 +186,7 @@ def render_quality_assessment(st, service, preparation: dict) -> None:
                         use_container_width=True,
                     )
                 with st.expander(f"Original page context · {chunk['chunk_id']}"):
-                    st.text(item["source_page_excerpt"])
+                    st.text(row["source_page_excerpt"])
 
     quarantined_total = len(policy_quarantined) + len(reviewer_quarantined)
     if quarantined_total:
