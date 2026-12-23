@@ -158,7 +158,7 @@ The checked-in evaluation corpus contains fictional documents and synthetic grou
 - **Retrieval:** 99.15% Hybrid Recall@20 and 90.34% Reranked Recall@5.
 - **Phi-4-mini answers:** 81.82% required-fact completeness (36/44) and 100% abstention accuracy (6/6).
 - **Evidence quality:** 63.14% exact gold-chunk citation precision and 79.81% evidence coverage.
-- **Testing:** 262 automated tests passed.
+- **Testing:** 283 automated tests passed.
 
 These results use a 50-question synthetic legal benchmark. Answer metrics include targeted regression updates rather than a fresh full 50-question run. Gemini answer quality remains unmeasured due to API availability errors.
 ## Current project status
