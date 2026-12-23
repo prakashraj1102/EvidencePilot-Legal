@@ -25,7 +25,11 @@ def _render_flagged_chunk(st, service, bundle: dict, item: dict) -> None:
         st.text(chunk.get("text", ""))
         for flag in assessment["flags"]:
             st.warning(flag["message"])
-        with st.expander("Original page context"):
+        with st.expander("Extracted source-page context"):
+            st.caption(
+                "This is extracted text, not a rendered copy of the PDF page. Compare it with "
+                "the cited page in the original PDF before keeping this chunk searchable."
+            )
             st.text(item["source_page_excerpt"])
 
         if override:
