@@ -1,4 +1,4 @@
-"""Streamlit view for automated chunk quality assessment and optional review."""
+"""Streamlit view for automated chunk quality assessment and required review holds."""
 from __future__ import annotations
 
 
@@ -8,13 +8,14 @@ def _render_flagged_chunk(st, service, bundle: dict, item: dict) -> None:
     override = item["human_override"]
     chunk_id = chunk["chunk_id"]
     page = chunk.get("page_number_physical", chunk.get("page_start", "Unknown"))
-    label = (
-        "Quarantined by reviewer" if override and override["decision"] == "quarantine"
-        else "Kept searchable with warning" if override
-        else "Held from indexing — review required"
-        if assessment.get("human_review_required") and not item["effective_indexing_eligible"]
-        else "Searchable with warning"
-    )
+    if override and override["decision"] == "quarantine":
+        label = "Quarantined by reviewer"
+    elif override and override["decision"] == "keep_searchable":
+        label = "Kept searchable with warning"
+    elif assessment.get("human_review_required") and not item["effective_indexing_eligible"]:
+        label = "Held from indexing — review required"
+    else:
+        label = "Searchable with warning"
 
     with st.expander(f"{chunk_id} · Page {page} · {label}"):
         st.caption(
