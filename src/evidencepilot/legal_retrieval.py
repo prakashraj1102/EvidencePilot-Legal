@@ -141,7 +141,12 @@ class LegalRetrievalService:
                 for line in handle:
                     if line.strip():
                         event = json.loads(line)
-                        if not isinstance(event, dict):
+                        if (
+                            not isinstance(event, dict)
+                            or event.get("workspace_id") != self.workspace_id
+                            or event.get("quality_run_id") != quality_run_id
+                            or event.get("decision") not in {"keep_searchable", "quarantine"}
+                        ):
                             return "reviewer decision history is invalid"
                         overrides.append(event)
         except (OSError, json.JSONDecodeError):
@@ -162,8 +167,12 @@ class LegalRetrievalService:
 
         invalid_chunks: dict[str, str] = {}
         for row in records:
-            automatic_review = row.get("automatic_review") or {}
-            assessment = automatic_review.get("quality_assessment") or {}
+            automatic_review = row.get("automatic_review")
+            if not isinstance(automatic_review, dict):
+                automatic_review = {}
+            assessment = automatic_review.get("quality_assessment")
+            if not isinstance(assessment, dict):
+                assessment = {}
             document = str(
                 row.get("source_filename") or row.get("document_id") or "unknown document"
             )
@@ -174,11 +183,12 @@ class LegalRetrievalService:
                 reason = "older or missing quality-policy assessment"
             elif assessment.get("effective_indexing_eligible") is not True:
                 reason = "chunk is not eligible under its recorded quality decision"
-            elif (
-                assessment.get("human_review_required")
-                and (assessment.get("human_override") or {}).get("decision") != "keep_searchable"
-            ):
-                reason = "required reviewer decision is missing"
+            elif assessment.get("human_review_required"):
+                override = assessment.get("human_override")
+                if not isinstance(override, dict) or override.get("decision") != "keep_searchable":
+                    reason = "required reviewer decision is missing"
+                else:
+                    reason = self._current_review_state_error(row, automatic_review, assessment)
             else:
                 reason = self._current_review_state_error(row, automatic_review, assessment)
 
