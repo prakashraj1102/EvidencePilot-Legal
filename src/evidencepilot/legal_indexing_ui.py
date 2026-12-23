@@ -31,11 +31,21 @@ def render_legal_indexing(
     flagged_eligible = [
         item for item in eligible if item["assessment"]["status"] == "flagged"
     ]
-    quarantined = len(quality_bundle["items"]) - len(eligible)
-    columns = st.columns(3)
+    held_for_review = [
+        item for item in quality_bundle["items"]
+        if item["assessment"].get("human_review_required")
+        and not item["human_override"]
+        and not item["effective_indexing_eligible"]
+    ]
+    quarantined = [
+        item for item in quality_bundle["items"]
+        if not item["effective_indexing_eligible"] and item not in held_for_review
+    ]
+    columns = st.columns(4)
     columns[0].metric("Eligible chunks", len(eligible))
     columns[1].metric("Flagged included", len(flagged_eligible))
-    columns[2].metric("Excluded from index", quarantined)
+    columns[2].metric("Held for review", len(held_for_review))
+    columns[3].metric("Quarantined", len(quarantined))
     st.caption(
         f"Embedding model: {LEGAL_EMBEDDING_MODEL} · "
         f"Qdrant collection: {LEGAL_QDRANT_COLLECTION} · Local CPU/GPU selection"
@@ -55,7 +65,7 @@ def render_legal_indexing(
     elif index_status["state"] == "outdated":
         st.warning("The search index predates the current quality assessment or reviewer decisions. Re-index to apply the latest eligibility and warnings.")
 
-    action_label = "Index eligible chunks" if eligible else "Apply quarantine and remove from search"
+    action_label = "Index eligible chunks" if eligible else "Apply quality holds and remove from search"
     if matter["status"] != "open":
         st.info("Reopen this matter before changing its search index.")
     elif st.button(
