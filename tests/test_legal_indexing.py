@@ -197,6 +197,7 @@ class LegalIndexingTests(unittest.TestCase):
         metadata = self.quality.review_service.finalize_calls[0]["metadata"]
         pending_quality = metadata["flagged_pending"]["quality_assessment"]
         self.assertEqual(pending_quality["status"], "flagged")
+        self.assertEqual(pending_quality["preparation_run_id"], "prep_001")
         self.assertTrue(pending_quality["human_review_required"])
         self.assertFalse(pending_quality["effective_indexing_eligible"])
         self.assertEqual(self.quality.review_service.finalize_calls[0]["review_mode"], "automatic")
