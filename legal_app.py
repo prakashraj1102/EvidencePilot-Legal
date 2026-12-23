@@ -272,8 +272,9 @@ def render_processing(
             for warning in result["warnings"]:
                 st.warning(warning)
             st.info(
-                "Prepared chunks receive automated quality assessment. Auto-cleared chunks are "
-                "eligible for indexing; flagged chunks stay out of search until a reviewer explicitly "
+                "Prepared chunks receive automated quality assessment. Blocking page-level extraction "
+                "findings also flag affected chunks; visual-only findings remain warnings. Auto-cleared "
+                "chunks are eligible for indexing; flagged chunks stay out until a reviewer explicitly "
                 "keeps them searchable or quarantines them."
             )
 

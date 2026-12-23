@@ -472,6 +472,9 @@ class LibraryHybridRetriever:
             "quality_status": quality.get("status"),
             "quality_warning": quality.get("search_warning"),
             "quality_flags": quality.get("flags", []),
+            "quality_extraction_warnings": quality.get("extraction_warnings", []),
+            "quality_extraction_verification": quality.get("extraction_verification"),
+            "quality_reference_render": quality.get("pymupdf_reference_render"),
             "quality_policy_id": quality.get("policy_id"),
             "quality_policy_version": quality.get("policy_version"),
         }

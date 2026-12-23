@@ -73,7 +73,7 @@ class LegalChunkQualityTests(unittest.TestCase):
         self.assertEqual(manifest["counts"], {
             "auto_cleared": 1, "flagged": 3, "quarantined": 1
         })
-        self.assertEqual(manifest["policy_version"], "1.1.0")
+        self.assertEqual(manifest["policy_version"], "1.2.0")
 
     def test_flagged_chunks_are_held_out_by_default_with_warning(self):
         manifest = self.service.assess_preparation("prep_001")
@@ -145,7 +145,7 @@ class LegalChunkQualityTests(unittest.TestCase):
 
         current_manifest = self.service.assess_preparation("prep_001")
         self.assertNotEqual(current_manifest["quality_run_id"], old_manifest["quality_run_id"])
-        self.assertEqual(current_manifest["policy_version"], "1.1.0")
+        self.assertEqual(current_manifest["policy_version"], "1.2.0")
         self.assertEqual(current_manifest["previous_quality_run_id"], old_manifest["quality_run_id"])
         current_bundle = self.service.get_assessment_bundle(current_manifest["quality_run_id"])
         self.assertTrue(all(
@@ -153,6 +153,93 @@ class LegalChunkQualityTests(unittest.TestCase):
             for row in current_bundle["items"]
             if row["assessment"]["status"] == "flagged"
         ))
+
+    def test_blocking_page_verification_requires_human_review(self):
+        self.items[0]["extraction_verification"] = {
+            "backend": "PyMuPDF",
+            "severity": "blocking_review",
+            "flags": ["docling_text_missing_vs_native_pdf_text"],
+        }
+        manifest = self.service.assess_preparation("prep_001")
+        bundle = self.service.get_assessment_bundle(manifest["quality_run_id"])
+        chunk = next(row for row in bundle["items"] if row["chunk"]["chunk_id"] == "chunk_ok")
+
+        self.assertEqual(chunk["assessment"]["status"], "flagged")
+        self.assertFalse(chunk["effective_indexing_eligible"])
+        self.assertIn(
+            "extraction_blocking_review",
+            {row["code"] for row in chunk["assessment"]["flags"]},
+        )
+        self.assertEqual(
+            chunk["assessment"]["extraction_verification"]["severity"],
+            "blocking_review",
+        )
+
+    def test_reviewer_can_keep_blocked_extraction_chunk_searchable_with_warning(self):
+        self.items[0]["extraction_verification"] = {
+            "backend": "PyMuPDF",
+            "severity": "blocking_review",
+            "flags": ["layout_element_page_provenance_mismatch"],
+        }
+        manifest = self.service.assess_preparation("prep_001")
+        run_id = manifest["quality_run_id"]
+        self.service.record_human_decision(run_id, "chunk_ok", "keep_searchable")
+
+        bundle = self.service.get_assessment_bundle(run_id)
+        chunk = next(row for row in bundle["items"] if row["chunk"]["chunk_id"] == "chunk_ok")
+        self.assertEqual(chunk["assessment"]["status"], "flagged")
+        self.assertTrue(chunk["effective_indexing_eligible"])
+        self.assertIn("blocking issue on this page", chunk["assessment"]["search_warning"])
+        self.assertIn(
+            "chunk_ok",
+            {row["chunk_id"] for row in self.service.get_indexable_chunks(run_id)},
+        )
+
+    def test_visual_review_page_adds_warning_without_blocking_clean_chunk(self):
+        self.items[0]["extraction_verification"] = {
+            "backend": "PyMuPDF",
+            "severity": "visual_review",
+            "flags": ["low_docling_token_recall"],
+        }
+        manifest = self.service.assess_preparation("prep_001")
+        bundle = self.service.get_assessment_bundle(manifest["quality_run_id"])
+        chunk = next(row for row in bundle["items"] if row["chunk"]["chunk_id"] == "chunk_ok")
+
+        self.assertEqual(chunk["assessment"]["status"], "auto_cleared")
+        self.assertTrue(chunk["effective_indexing_eligible"])
+        self.assertTrue(chunk["assessment"]["extraction_warnings"])
+        self.assertIn("visual inspection", chunk["assessment"]["search_warning"])
+
+    def test_no_threshold_alert_does_not_add_a_warning_or_block(self):
+        self.items[0]["extraction_verification"] = {
+            "backend": "PyMuPDF",
+            "severity": "no_threshold_alert",
+            "flags": [],
+        }
+        manifest = self.service.assess_preparation("prep_001")
+        bundle = self.service.get_assessment_bundle(manifest["quality_run_id"])
+        chunk = next(row for row in bundle["items"] if row["chunk"]["chunk_id"] == "chunk_ok")
+
+        self.assertEqual(chunk["assessment"]["status"], "auto_cleared")
+        self.assertTrue(chunk["effective_indexing_eligible"])
+        self.assertIsNone(chunk["assessment"]["search_warning"])
+
+    def test_unknown_page_verification_severity_requires_human_review(self):
+        self.items[0]["extraction_verification"] = {
+            "backend": "PyMuPDF",
+            "severity": "unexpected_value",
+            "flags": [],
+        }
+        manifest = self.service.assess_preparation("prep_001")
+        bundle = self.service.get_assessment_bundle(manifest["quality_run_id"])
+        chunk = next(row for row in bundle["items"] if row["chunk"]["chunk_id"] == "chunk_ok")
+
+        self.assertEqual(chunk["assessment"]["status"], "flagged")
+        self.assertFalse(chunk["effective_indexing_eligible"])
+        self.assertIn(
+            "extraction_verification_unknown",
+            {row["code"] for row in chunk["assessment"]["flags"]},
+        )
 
     def test_quarantined_chunks_are_excluded(self):
         manifest = self.service.assess_preparation("prep_001")

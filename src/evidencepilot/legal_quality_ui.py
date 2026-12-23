@@ -22,6 +22,19 @@ def _render_flagged_chunk(st, service, bundle: dict, item: dict) -> None:
         st.text(chunk.get("text", ""))
         for flag in assessment["flags"]:
             st.warning(flag["message"])
+        for warning in assessment.get("extraction_warnings", []):
+            st.warning(warning)
+        reference_render = item.get("pymupdf_reference_render")
+        if reference_render:
+            render_path = service.project_root / reference_render
+            if render_path.is_file():
+                st.image(
+                    str(render_path),
+                    caption="Independent PyMuPDF reference render of this original PDF page.",
+                    use_container_width=True,
+                )
+            else:
+                st.warning("Reference render is unavailable. Inspect the original PDF page.")
         with st.expander("Original page context"):
             st.text(item["source_page_excerpt"])
 
@@ -69,8 +82,9 @@ def render_quality_assessment(st, service, preparation: dict) -> None:
     st.subheader("Automated quality assessment")
     st.caption(
         "Quality checks are deterministic and run locally. Auto-cleared chunks are eligible "
-        "by policy. Flagged chunks are held out of the index until a reviewer chooses "
-        "Keep searchable or Quarantine."
+        "by policy. Blocking page-level extraction findings also flag affected chunks. "
+        "Flagged chunks are held out until a reviewer chooses Keep searchable or Quarantine; "
+        "visual-only extraction findings remain warnings."
     )
 
     prep_id = preparation["preparation_run_id"]
@@ -166,6 +180,20 @@ def render_quality_assessment(st, service, preparation: dict) -> None:
                     f"{chunk.get('token_count_exact', 'Unknown')} tokens**"
                 )
                 st.text(chunk.get("text", ""))
+                assessment = item["assessment"]
+                if assessment.get("search_warning"):
+                    st.warning(assessment["search_warning"])
+                reference_render = item.get("pymupdf_reference_render")
+                if reference_render:
+                    render_path = service.project_root / reference_render
+                    if render_path.is_file():
+                        st.image(
+                            str(render_path),
+                            caption="Independent PyMuPDF reference render of this original PDF page.",
+                            use_container_width=True,
+                        )
+                    else:
+                        st.warning("Reference render is unavailable. Inspect the original PDF page.")
                 with st.expander(f"Original page context · {chunk['chunk_id']}"):
                     st.text(item["source_page_excerpt"])
 

@@ -16,6 +16,7 @@ if str(SRC) not in sys.path:
 
 from evidencepilot.document_registry import DocumentRegistry, RegistryIntegrityError
 from evidencepilot.document_review import DocumentChunkReviewService, ReviewError
+from evidencepilot.legal_chunk_quality import LegalChunkQualityService
 
 
 class DocumentChunkReviewTests(unittest.TestCase):
@@ -271,6 +272,122 @@ class DocumentChunkReviewTests(unittest.TestCase):
         self.assertEqual(bundle["counts"], {"approved": 0, "quarantined": 0, "pending": 2})
         self.assertIn("Approved passages", bundle["items"][1]["source_page_excerpt"])
         self.assertEqual(len(bundle["preparation_quarantined"]), 1)
+
+    def test_propagates_blocking_page_verification_to_each_page_chunk(self):
+        pages_path = self.extraction_dir / "pages.jsonl"
+        page = json.loads(pages_path.read_text(encoding="utf-8").splitlines()[0])
+        page["pymupdf_verification"] = {
+            "status": "needs_visual_review",
+            "severity": "visual_review",
+            "flags": ["low_docling_token_recall"],
+            "docling_token_recall_vs_pymupdf": 0.2,
+            "docling_token_precision_vs_pymupdf": 0.9,
+            "text_block_count": 2,
+        }
+        self._write_jsonl(pages_path, [page])
+
+        report_path = self.extraction_dir / "extraction_report.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        report["hybrid_verification"] = {
+            "backend": "PyMuPDF",
+            "pages_needing_visual_review": [1],
+            "pages_blocking_indexing_pending_manual_check": [1],
+        }
+        self._write_json(report_path, report)
+
+        bundle = self.service.get_review_bundle(self.preparation_run_id)
+        self.assertEqual(len(bundle["items"]), 2)
+        for item in bundle["items"]:
+            self.assertEqual(
+                item["extraction_verification"]["severity"], "blocking_review"
+            )
+            self.assertIn(
+                "report_marks_page_blocking_review",
+                item["extraction_verification"]["flags"],
+            )
+
+    def test_propagates_visual_page_verification_as_nonblocking_metadata(self):
+        pages_path = self.extraction_dir / "pages.jsonl"
+        page = json.loads(pages_path.read_text(encoding="utf-8").splitlines()[0])
+        page["pymupdf_verification"] = {
+            "status": "needs_visual_review",
+            "severity": "visual_review",
+            "flags": ["low_docling_token_recall"],
+        }
+        self._write_jsonl(pages_path, [page])
+
+        report_path = self.extraction_dir / "extraction_report.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        report["hybrid_verification"] = {
+            "backend": "PyMuPDF",
+            "pages_needing_visual_review": [1],
+            "pages_blocking_indexing_pending_manual_check": [],
+        }
+        self._write_json(report_path, report)
+
+        bundle = self.service.get_review_bundle(self.preparation_run_id)
+        for item in bundle["items"]:
+            self.assertEqual(item["extraction_verification"]["severity"], "visual_review")
+            self.assertIn("low_docling_token_recall", item["extraction_verification"]["flags"])
+
+    def test_blocking_page_finding_reaches_quality_eligibility_end_to_end(self):
+        candidate_path = self.prep_dir / "indexable_chunks.jsonl"
+        candidates = [
+            json.loads(line)
+            for line in candidate_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        for chunk in candidates:
+            chunk["token_count_exact"] = 24
+        self._write_jsonl(candidate_path, candidates)
+
+        pages_path = self.extraction_dir / "pages.jsonl"
+        page = json.loads(pages_path.read_text(encoding="utf-8").splitlines()[0])
+        page["pymupdf_verification"] = {
+            "status": "needs_visual_review",
+            "severity": "blocking_review",
+            "flags": ["docling_text_missing_vs_native_pdf_text"],
+        }
+        self._write_jsonl(pages_path, [page])
+
+        report_path = self.extraction_dir / "extraction_report.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        report["hybrid_verification"] = {
+            "backend": "PyMuPDF",
+            "pages_needing_visual_review": [1],
+            "pages_blocking_indexing_pending_manual_check": [1],
+        }
+        self._write_json(report_path, report)
+
+        quality = LegalChunkQualityService(
+            self.root, "local_default", review_service=self.service
+        )
+        manifest = quality.assess_preparation(self.preparation_run_id)
+        bundle = quality.get_assessment_bundle(manifest["quality_run_id"])
+
+        self.assertEqual(manifest["counts"]["auto_cleared"], 0)
+        self.assertEqual(manifest["counts"]["flagged"], 2)
+        for item in bundle["items"]:
+            codes = {row["code"] for row in item["assessment"]["flags"]}
+            self.assertIn("extraction_blocking_review", codes)
+            self.assertFalse(item["effective_indexing_eligible"])
+        self.assertEqual(quality.get_indexable_chunks(manifest["quality_run_id"]), [])
+
+    def test_missing_page_verification_metadata_fails_closed(self):
+        report_path = self.extraction_dir / "extraction_report.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        report["hybrid_verification"] = {
+            "backend": "PyMuPDF",
+            "pages_needing_visual_review": [],
+            "pages_blocking_indexing_pending_manual_check": [],
+        }
+        self._write_json(report_path, report)
+
+        bundle = self.service.get_review_bundle(self.preparation_run_id)
+        for item in bundle["items"]:
+            verification = item["extraction_verification"]
+            self.assertEqual(verification["severity"], "blocking_review")
+            self.assertIn("page_verification_metadata_missing", verification["flags"])
 
     def test_quarantine_requires_a_reason(self):
         with self.assertRaises(ValueError):

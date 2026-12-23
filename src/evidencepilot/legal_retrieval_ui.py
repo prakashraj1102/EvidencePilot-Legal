@@ -46,8 +46,8 @@ def _render_answer(st, answer: dict) -> None:
             f"[{source_id}] {source['source_filename']} · Page {pages} · "
             f"Chunk {source['chunk_id']}"
         )
-        if source.get("quality_status") == "flagged":
-            st.warning(source.get("quality_warning") or f"[{source_id}] This passage is quality-flagged; verify the original page.")
+        if source.get("quality_warning"):
+            st.warning(source["quality_warning"])
         matched = source_text_by_id.get(source_id)
         if identifier_lookup and matched:
             with st.expander(f"Inspect matching evidence [{source_id}]", expanded=False):
@@ -261,8 +261,15 @@ def render_legal_search(
                 f"#{rank} · {filename} · Page {page_label}" + (" · FLAGGED" if is_flagged else ""),
                 expanded=rank == 1 and not state["answer"],
             ):
-                if is_flagged:
-                    st.warning(quality.get("search_warning") or "Quality-flagged passage; verify against the original.")
+                if quality.get("search_warning"):
+                    st.warning(quality["search_warning"])
+                if quality.get("quality_extraction_verification"):
+                    verification = quality["quality_extraction_verification"]
+                    st.caption(
+                        "Extraction cross-check: "
+                        f"{verification.get('severity', 'unknown')} · "
+                        f"flags: {', '.join(verification.get('flags') or []) or 'none'}"
+                    )
                 retrieval_text = str(item.get("text", ""))
                 source_text = str(item.get("source_text") or retrieval_text)
                 if source_text != retrieval_text:

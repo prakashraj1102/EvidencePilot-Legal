@@ -187,6 +187,25 @@ class LibraryRetrievalTests(unittest.TestCase):
             qdrant_models=FakeModels,
         )
 
+    def test_auto_cleared_extraction_advisory_is_preserved_for_search_display(self):
+        fields = LibraryHybridRetriever._quality_fields({
+            "automatic_review": {
+                "quality_assessment": {
+                    "status": "auto_cleared",
+                    "search_warning": "Independent PDF cross-check recommends visual inspection.",
+                    "extraction_warnings": ["low_docling_token_recall"],
+                    "extraction_verification": {
+                        "backend": "PyMuPDF",
+                        "severity": "visual_review",
+                        "flags": ["low_docling_token_recall"],
+                    },
+                }
+            }
+        })
+        self.assertEqual(fields["quality_status"], "auto_cleared")
+        self.assertIn("visual inspection", fields["quality_warning"])
+        self.assertEqual(fields["quality_extraction_verification"]["severity"], "visual_review")
+
     def test_builds_active_corpus_from_latest_completed_index(self):
         retriever = self.make_retriever()
         try:

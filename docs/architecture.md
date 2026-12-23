@@ -21,8 +21,8 @@ flowchart TB
         DOC[Docling worker - default]
         PDF[PyMuPDF worker - alternative]
         PREP[Document preparation worker]
-        QC[Automated chunk quality assessment]
-        REV[Human review of flagged chunks: keep searchable or quarantine]
+        QC[Chunk quality assessment with page-level verification]
+        REV[Human review of flagged chunks and blocking page findings]
         IDX[Legal indexing service]
         QRT[Excluded from indexing]
         VDB[(Local Qdrant collection)]
@@ -31,11 +31,12 @@ flowchart TB
         UP --> EX
         EX --> DOC
         EX -. alternative backend .-> PDF
-        DOC --> PREP
+        DOC --> VERIFY[PyMuPDF independent page cross-check]
+        VERIFY --> PREP
         PDF --> PREP
         PREP --> QC
-        QC -->|auto-cleared| IDX
-        QC -->|flagged: held pending review| REV
+        QC -->|auto-cleared; visual advisories retained| IDX
+        QC -->|chunk flags or blocking page finding| REV
         QC -->|quarantined| QRT
         REV -->|keep searchable| IDX
         REV -->|quarantine| QRT
@@ -109,9 +110,9 @@ flowchart TD
     C --> D[Extract PDF content and structure]
     D --> E[Prepare legal-aware chunks]
     E --> F[Attach provenance and table context]
-    F --> G{Automated quality classification}
-    G -->|Auto-cleared| H[Eligible by policy]
-    G -->|Flagged| I[Held pending human review]
+    F --> G{Quality classification plus page verification}
+    G -->|Auto-cleared; visual warning only| H[Eligible by policy with advisory]
+    G -->|Chunk flag or blocking page finding| I[Held pending human review]
     G -->|Quarantined| J[Excluded from indexing]
     I --> K{Reviewer decision}
     K -->|Keep searchable| H
@@ -131,13 +132,13 @@ flowchart TD
 | Docling worker | Default PDF extraction backend in the current launcher. |
 | PyMuPDF worker | Retained alternative extraction backend and compatibility path. |
 | Document preparation worker | Converts extracted structure into prepared chunks with source references. |
-| Chunk quality service | Evaluates chunks and classifies them as auto-cleared, flagged, or quarantined. |
+| Chunk quality service | Combines deterministic chunk checks with page-level extraction severity: blocking findings require review; visual-only findings remain warnings. |
 | Review workflow | Requires an explicit human decision for flagged chunks: keep searchable with a warning, or quarantine. |
 | Legal indexing service | Adds auto-cleared chunks and flagged chunks explicitly kept searchable to matter-scoped retrieval stores. |
 
 ### Provenance and review boundary
 
-The design preserves links from indexed chunks back to their source document and physical PDF page, along with source offsets and table structure where available. Auto-cleared chunks are eligible under the deterministic quality policy; this is not human approval. Flagged chunks are held out of the index until a reviewer explicitly keeps them searchable or quarantines them. Automatically quarantined chunks remain excluded.
+The design preserves links from indexed chunks back to their source document and physical PDF page, along with source offsets and table structure where available. For Docling runs, the independent PyMuPDF cross-check is attached to each physical page and inherited by every chunk on that page. A blocking page finding makes those chunks flagged and holds them out of the index until a reviewer explicitly keeps them searchable or quarantines them. A visual-review finding that is not blocking adds a warning but does not by itself prevent an otherwise auto-cleared chunk from indexing. Missing or unrecognized verification severity is treated as requiring review. Automatically quarantined chunks remain excluded.
 
 ## 4. Question-answering workflow
 

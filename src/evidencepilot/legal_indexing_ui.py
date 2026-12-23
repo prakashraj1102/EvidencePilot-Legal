@@ -14,7 +14,8 @@ def render_legal_indexing(
     st.subheader("Build local search index")
     st.caption(
         "Auto-cleared chunks and flagged chunks explicitly kept searchable are embedded locally. "
-        "Unresolved flagged chunks and quarantined chunks are excluded; kept flagged chunks retain warnings."
+        "Blocking page-level extraction findings require review. Unresolved flagged chunks and "
+        "quarantined chunks are excluded; visual-only findings and kept flagged chunks retain warnings."
     )
 
     try:
