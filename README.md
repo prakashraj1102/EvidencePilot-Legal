@@ -33,6 +33,10 @@ The application has two main workflows: document ingestion and question answerin
 5. Inspect flagged chunks that are held for review against their original page; keep them searchable with a warning or quarantine them. Short chunks remain eligible with a warning.
 6. Index auto-cleared and policy-eligible chunks, plus flagged chunks explicitly kept searchable by a reviewer.
 
+### Quality-policy version changes
+
+When the quality policy changes, documents indexed under an older policy must be reassessed and re-indexed before they can be searched. The application fails closed rather than serving passages whose eligibility has not been checked against the current policy. Original PDFs and prior assessment/index snapshots are preserved; do not delete the local Qdrant store to complete this update.
+
 ### Question answering at a glance
 
 1. Submit a question within a selected matter.
