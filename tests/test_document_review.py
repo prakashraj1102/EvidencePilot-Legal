@@ -305,6 +305,30 @@ class DocumentChunkReviewTests(unittest.TestCase):
                 item["extraction_verification"]["flags"],
             )
 
+    def test_propagates_visual_page_verification_as_nonblocking_metadata(self):
+        pages_path = self.extraction_dir / "pages.jsonl"
+        page = json.loads(pages_path.read_text(encoding="utf-8").splitlines()[0])
+        page["pymupdf_verification"] = {
+            "status": "needs_visual_review",
+            "severity": "visual_review",
+            "flags": ["low_docling_token_recall"],
+        }
+        self._write_jsonl(pages_path, [page])
+
+        report_path = self.extraction_dir / "extraction_report.json"
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+        report["hybrid_verification"] = {
+            "backend": "PyMuPDF",
+            "pages_needing_visual_review": [1],
+            "pages_blocking_indexing_pending_manual_check": [],
+        }
+        self._write_json(report_path, report)
+
+        bundle = self.service.get_review_bundle(self.preparation_run_id)
+        for item in bundle["items"]:
+            self.assertEqual(item["extraction_verification"]["severity"], "visual_review")
+            self.assertIn("low_docling_token_recall", item["extraction_verification"]["flags"])
+
     def test_missing_page_verification_metadata_fails_closed(self):
         report_path = self.extraction_dir / "extraction_report.json"
         report = json.loads(report_path.read_text(encoding="utf-8"))
