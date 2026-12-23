@@ -10,6 +10,7 @@ from typing import Any, Iterator
 from .library_retrieval import LibraryHybridRetriever, library_index_signature
 from .reranking import CrossEncoderReranker
 from .legal_indexing import LEGAL_QDRANT_COLLECTION, LEGAL_QDRANT_PATH
+from .legal_chunk_quality import POLICY_ID, POLICY_VERSION
 
 
 def _chronology_subqueries(query: str) -> list[str]:
@@ -70,7 +71,39 @@ class LegalRetrievalService:
                 collection_name=LEGAL_QDRANT_COLLECTION,
                 load_search_components=True,
             )
+        if self._owns_retriever:
+            self._validate_quality_policy(self.retriever)
         return self.retriever
+
+    def _validate_quality_policy(self, retriever: Any) -> None:
+        """Fail closed when active indexes were produced under an older quality policy."""
+        records = getattr(retriever, "corpus_records", None)
+        if not isinstance(records, list):
+            return
+
+        stale_documents = set()
+        for row in records:
+            automatic_review = row.get("automatic_review") or {}
+            assessment = automatic_review.get("quality_assessment") or {}
+            if (
+                assessment.get("policy_id") != POLICY_ID
+                or assessment.get("policy_version") != POLICY_VERSION
+            ):
+                stale_documents.add(
+                    str(row.get("source_filename") or row.get("document_id") or "unknown document")
+                )
+
+        if stale_documents:
+            try:
+                retriever.close()
+            finally:
+                if self.retriever is retriever:
+                    self.retriever = None
+            names = ", ".join(sorted(stale_documents))
+            raise RuntimeError(
+                "Search is paused because indexed content uses an older or missing quality-policy "
+                f"assessment: {names}. Reassess and re-index these documents before searching."
+            )
 
     def indexed_corpus_for_identifier_lookup(self) -> dict[str, Any]:
         """Expose validated active text chunks without loading search models."""
