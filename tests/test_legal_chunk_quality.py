@@ -87,6 +87,12 @@ class LegalChunkQualityTests(unittest.TestCase):
         self.assertIn("Quality warning:", flagged["assessment"]["search_warning"])
         self.assertFalse(bundle["manifest"]["flagged_chunks_searchable_by_default"])
         self.assertEqual(bundle["manifest"]["human_review_scope"], "flagged_chunks_only")
+        run_dir, _ = self.service._run(manifest["quality_run_id"])
+        review_required = (run_dir / manifest["outputs"]["review_required"]).read_text(encoding="utf-8")
+        quarantined = (run_dir / manifest["outputs"]["quarantined"]).read_text(encoding="utf-8")
+        self.assertIn('"chunk_id": "chunk_short"', review_required)
+        self.assertNotIn('"chunk_id": "chunk_short"', quarantined)
+        self.assertIn('"chunk_id": "chunk_bad"', quarantined)
 
     def test_quarantined_chunks_are_excluded(self):
         manifest = self.service.assess_preparation("prep_001")
