@@ -369,15 +369,45 @@ class LegalDocumentIndexingService:
         }
 
     def get_indexing_status(self, document_id: str, quality_run_id: str) -> dict[str, Any]:
-        """Compare the latest completed index run with the current quality/override state."""
+        """Compare active index state and surface incomplete newer attempts."""
         bundle = self.quality_service.get_assessment_bundle(quality_run_id)
         if bundle["manifest"].get("workspace_id") != self.workspace_id or bundle["manifest"].get("document_id") != document_id:
             raise LegalIndexingError("Quality assessment does not belong to this matter/document.")
         expected_policy = self._policy_id(bundle["manifest"], bundle["overrides"])
-        latest = next((
+
+        runs = [
             run for run in self.indexer.list_index_runs(document_id)
-            if run.get("status") == "completed" and run.get("qdrant_collection") == self.collection_name
-        ), None)
+            if run.get("qdrant_collection") == self.collection_name
+        ]
+        runs.sort(
+            key=lambda run: _timestamp(run["started_at_utc"]),
+            reverse=True,
+        )
+        latest_attempt = runs[0] if runs else None
+        latest = next(
+            (run for run in runs if run.get("status") == "completed"),
+            None,
+        )
+
+        # An interrupted/failed run may have changed some Qdrant points without
+        # publishing a matching BM25 manifest. Do not report an older completed
+        # snapshot as current until a complete retry has reconciled the collection.
+        if (
+            latest_attempt
+            and latest_attempt.get("status") in {"running", "failed"}
+            and (
+                latest is None
+                or _timestamp(latest_attempt["started_at_utc"])
+                > _timestamp(latest["started_at_utc"])
+            )
+        ):
+            return {
+                "state": "recovery_required",
+                "latest_attempt": latest_attempt,
+                "latest_run": latest,
+                "current_quality_policy_id": expected_policy,
+            }
+
         marker_path = self.indexer.indexes_root / document_id / "index_exclusion.json"
         if marker_path.is_file():
             marker = json.loads(marker_path.read_text(encoding="utf-8"))
@@ -396,6 +426,7 @@ class LegalDocumentIndexingService:
                 raise LegalIndexingError("Invalid timestamp in index exclusion history.") from exc
             if marker_matches and not newer_index_exists:
                 return {"state": "excluded", "exclusion": marker, "latest_run": latest}
+
         if latest is None:
             return {"state": "not_indexed", "latest_run": None}
 
@@ -413,6 +444,7 @@ class LegalDocumentIndexingService:
             "indexed_quality_policy_id": report.get("automatic_review_policy_id"),
             "current_quality_policy_id": expected_policy,
         }
+
 
     def list_index_runs(self, document_id: str | None = None) -> list[dict[str, Any]]:
         return self.indexer.list_index_runs(document_id)
