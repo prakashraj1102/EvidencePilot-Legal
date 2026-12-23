@@ -36,11 +36,17 @@ class FakeQualityService:
             make_item("policy_quarantine", "quarantined", False),
             make_item("flagged_quarantine", "flagged", False, self.overrides[1]),
         ]
+        pending = self.items[2]["assessment"]
+        pending["extraction_verification"] = {
+            "backend": "PyMuPDF",
+            "severity": "blocking_review",
+            "flags": ["docling_text_missing_vs_native_pdf_text"],
+        }
         self.manifest = {
             "quality_run_id": "quality_001", "workspace_id": workspace_id,
             "document_id": "doc_001", "source_sha256": "a" * 64,
             "preparation_run_id": "prep_001", "policy_id": "evidencepilot_legal_chunk_quality",
-            "policy_version": "1.1.0", "status": "completed",
+            "policy_version": "1.2.0", "status": "completed",
             "chunk_count": len(self.items),
         }
 
@@ -198,6 +204,10 @@ class LegalIndexingTests(unittest.TestCase):
         metadata = self.quality.review_service.finalize_calls[0]["metadata"]
         self.assertEqual(metadata["flagged_searchable"]["quality_assessment"]["status"], "flagged")
         self.assertFalse(metadata["flagged_pending"]["quality_assessment"]["effective_indexing_eligible"])
+        self.assertEqual(
+            metadata["flagged_pending"]["quality_assessment"]["extraction_verification"]["severity"],
+            "blocking_review",
+        )
 
     def test_same_quality_state_reuses_automatic_review_snapshot(self):
         first = self.service.prepare_review_snapshot("doc_001", "quality_001")
