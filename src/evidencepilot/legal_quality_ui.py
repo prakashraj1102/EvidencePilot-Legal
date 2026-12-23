@@ -49,7 +49,7 @@ def _render_flagged_chunk(st, service, bundle: dict, item: dict) -> None:
                 key=f"quality_action_{bundle['manifest']['quality_run_id']}_{chunk_id}",
             )
             notes = st.text_input(
-                "Reviewer note (optional)",
+                "Reviewer note (required when keeping a held chunk searchable)",
                 key=f"quality_note_{bundle['manifest']['quality_run_id']}_{chunk_id}",
             )
             submitted = st.form_submit_button("Save review decision")
