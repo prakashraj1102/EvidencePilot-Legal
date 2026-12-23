@@ -553,7 +553,7 @@ class DocumentChunkReviewService:
                 "source_page_text_length": len(page_text),
                 "extraction_verification": extraction_verification,
                 "pymupdf_reference_render": (
-                    str(reference_render_path) if reference_render_path else None
+                    str(reference_render) if reference_render_path else None
                 ),
             })
 
