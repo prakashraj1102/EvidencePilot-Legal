@@ -211,6 +211,35 @@ def test_retrieval_rejects_and_closes_corpus_from_an_old_quality_policy():
     service.close()
 
 
+def test_retrieval_rejects_current_policy_chunk_not_eligible_for_indexing():
+    from evidencepilot.legal_chunk_quality import POLICY_ID, POLICY_VERSION
+
+    invalid_retriever = FakeRetriever([])
+    invalid_retriever.corpus_records = [{
+        "document_id": "doc_invalid",
+        "source_filename": "held_chunk.pdf",
+        "automatic_review": {
+            "quality_assessment": {
+                "policy_id": POLICY_ID,
+                "policy_version": POLICY_VERSION,
+                "human_review_required": True,
+                "effective_indexing_eligible": False,
+                "human_override": None,
+            }
+        },
+    }]
+    service = LegalRetrievalService("/tmp/project", "matter_123")
+    service.retriever = invalid_retriever
+    service._owns_retriever = True
+
+    with pytest.raises(RuntimeError, match="not eligible under its recorded quality decision"):
+        service._validate_quality_policy(invalid_retriever)
+
+    assert invalid_retriever.closed
+    assert service.retriever is None
+    service.close()
+
+
 def test_retrieval_accepts_corpus_from_current_quality_policy():
     from evidencepilot.legal_chunk_quality import POLICY_ID, POLICY_VERSION
 
