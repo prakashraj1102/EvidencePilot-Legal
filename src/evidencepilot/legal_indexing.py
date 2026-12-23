@@ -272,13 +272,11 @@ class LegalDocumentIndexingService:
 
     def _exclude_document(self, document_id: str, quality_run_id: str, snapshot: dict[str, Any]) -> dict[str, Any]:
         """Remove any old points when the current quality run has no eligible chunks."""
-        runs = self.indexer.list_index_runs(document_id)
-        had_completed_index = any(
-            run.get("status") == "completed" and run.get("qdrant_collection") == self.collection_name
-            for run in runs
-        )
         removed = 0
-        if had_completed_index:
+        # A failed first indexing attempt can leave partial Qdrant points even
+        # though no completed index run exists. Reconcile any existing local
+        # collection, not only collections with a previous completed run.
+        if self.indexer.qdrant_path.exists():
             client = None
             try:
                 client, qmodels = self.indexer._load_qdrant()
@@ -301,7 +299,7 @@ class LegalDocumentIndexingService:
                         and (point.payload or {}).get("document_id") == document_id
                     ]
                     if remaining:
-                        raise LegalIndexingError("Old Qdrant points remain after applying the quarantine state.")
+                        raise LegalIndexingError("Qdrant points remain after applying the exclusion state.")
             finally:
                 if client is not None:
                     client.close()
