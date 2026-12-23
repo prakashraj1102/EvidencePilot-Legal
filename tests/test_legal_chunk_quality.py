@@ -168,6 +168,51 @@ class LegalChunkQualityTests(unittest.TestCase):
         self.assertEqual(len(old["assessments"]), 5)
         self.assertEqual(second["previous_quality_run_id"], first["quality_run_id"])
 
+    def test_reads_legacy_quality_snapshot_without_review_required_output(self):
+        manifest = self.service.assess_preparation("prep_001")
+        run_dir, _ = self.service._run(manifest["quality_run_id"])
+
+        def read_jsonl(name):
+            path = run_dir / name
+            return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+        def write_jsonl(name, rows):
+            path = run_dir / name
+            path.write_text(
+                "".join(json.dumps(row, ensure_ascii=False) + "\\n" for row in rows),
+                encoding="utf-8",
+            )
+
+        assessments = read_jsonl("chunk_assessments.jsonl")
+        by_id = {row["chunk_id"]: row for row in assessments}
+        indexable = read_jsonl("indexable_chunks.jsonl")
+        review_required = read_jsonl("review_required_chunks.jsonl")
+
+        for chunk in review_required:
+            assessment = by_id[chunk["chunk_id"]]
+            assessment.pop("human_review_required", None)
+            assessment["indexing_eligible_by_default"] = True
+            chunk["quality_assessment"] = assessment
+
+        write_jsonl("chunk_assessments.jsonl", assessments)
+        write_jsonl("indexable_chunks.jsonl", indexable + review_required)
+        (run_dir / "review_required_chunks.jsonl").unlink()
+
+        manifest_path = run_dir / "assessment_manifest.json"
+        legacy_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        legacy_manifest["schema_version"] = "1.0"
+        legacy_manifest["policy_version"] = "1.0.0"
+        legacy_manifest["outputs"].pop("review_required")
+        manifest_path.write_text(
+            json.dumps(legacy_manifest, ensure_ascii=False, indent=2) + "\\n",
+            encoding="utf-8",
+        )
+
+        bundle = self.service.get_assessment_bundle(manifest["quality_run_id"])
+        self.assertEqual(len(bundle["items"]), 5)
+        self.assertTrue(all(item["effective_indexing_eligible"] for item in bundle["items"]
+                            if item["assessment"]["status"] == "flagged"))
+
     def test_manifest_workspace_mismatch_is_rejected(self):
         manifest = self.service.assess_preparation("prep_001")
         run_dir, _ = self.service._run(manifest["quality_run_id"])
