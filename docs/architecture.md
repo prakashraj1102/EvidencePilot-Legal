@@ -133,7 +133,7 @@ flowchart TD
 | Document preparation worker | Converts extracted structure into prepared chunks with source references. |
 | Chunk quality service | Evaluates chunks and classifies them as auto-cleared, flagged, or quarantined. |
 | Review workflow | Requires an explicit human decision for flagged chunks: keep searchable with a warning, or quarantine. |
-| Legal indexing service | Adds eligible approved chunks to matter-scoped retrieval stores. |
+| Legal indexing service | Adds auto-cleared chunks and flagged chunks explicitly kept searchable to matter-scoped retrieval stores. |
 
 ### Provenance and review boundary
 
