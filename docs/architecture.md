@@ -2,9 +2,9 @@
 
 ## 1. System overview
 
-EvidencePilot Legal has two primary paths that share a matter-scoped workspace and approved document index:
+EvidencePilot Legal has two primary paths that share a matter-scoped workspace and a quality-governed document index:
 
-- **Ingestion path:** turns uploaded PDFs into reviewed, source-traceable chunks and indexes only eligible approved content.
+- **Ingestion path:** turns uploaded PDFs into source-traceable chunks, applies a versioned quality policy, holds high-risk flags for review, and indexes only eligible content.
 - **Question-answering path:** retrieves evidence within the selected matter, generates a locally hosted answer, and validates source references.
 
 ## 2. High-level component diagram
@@ -22,7 +22,8 @@ flowchart TB
         PDF[PyMuPDF worker - alternative]
         PREP[Document preparation worker]
         QC[Automated chunk quality assessment]
-        REV[Human review: approve or quarantine]
+        REV[Human review for text-integrity and OCR flags]
+        HOLD[Held or quarantined chunks]
         IDX[Legal indexing service]
         VDB[(Local Qdrant collection)]
         BM25[(BM25 retrieval data)]
@@ -32,8 +33,12 @@ flowchart TB
         EX -. alternative backend .-> PDF
         DOC --> PREP
         PDF --> PREP
-        PREP --> QC --> REV
-        REV -->|approved and eligible| IDX
+        PREP --> QC
+        QC -->|auto-cleared or short-only flag| IDX
+        QC -->|text-integrity or OCR flag| REV
+        QC -->|unreadable or invalid content| HOLD
+        REV -->|keep searchable with warning| IDX
+        REV -->|quarantine| HOLD
         IDX --> VDB
         IDX --> BM25
     end
@@ -105,11 +110,16 @@ flowchart TD
     D --> E[Prepare legal-aware chunks]
     E --> F[Attach provenance and table context]
     F --> G[Automated quality assessment]
-    G --> H{Human review decision}
-    H -->|Approve| I[Eligible for indexing]
-    H -->|Quarantine| J[Excluded from indexing]
-    I --> K[Build/update matter-scoped index]
-    K --> L[(Qdrant + BM25 data)]
+    G -->|Auto-cleared| H[Eligible for indexing]
+    G -->|Short chunk flag| I[Eligible with warning]
+    G -->|Text-integrity or OCR flag| J[Held pending human review]
+    G -->|Unreadable or invalid| K[Automatically quarantined]
+    J -->|Keep searchable after checking source page| L[Eligible with warning]
+    J -->|Quarantine| K
+    H --> M[Build/update matter-scoped index]
+    I --> M
+    L --> M
+    M --> N[(Qdrant + BM25 data)]
 ```
 
 ### Main responsibilities
@@ -124,12 +134,12 @@ flowchart TD
 | PyMuPDF worker | Retained alternative extraction backend and compatibility path. |
 | Document preparation worker | Converts extracted structure into prepared chunks with source references. |
 | Chunk quality service | Evaluates chunk quality and records warnings/metadata for review. |
-| Review workflow | Allows a human to approve or quarantine prepared content. |
+| Review workflow | Requires a reviewer decision for text-integrity and OCR-confidence flags; the reviewer can keep a flagged passage searchable with its warning or quarantine it. Short chunks remain eligible with a warning. |
 | Legal indexing service | Adds eligible approved chunks to matter-scoped retrieval stores. |
 
 ### Provenance and review boundary
 
-The design aims to preserve links from indexed chunks back to their source document and physical PDF page, along with source offsets and table structure where available. Automated quality assessment does not itself constitute approval: human review is a separate step before content is eligible for indexing.
+The design preserves links from indexed chunks back to their source document and physical PDF page, with source offsets and table structure where available. Automated checks are limited structural checks, not proof that extracted text is accurate. Auto-cleared chunks and short chunks are eligible by policy; text-integrity and OCR-confidence flags stay out of the index until a reviewer inspects the original page and records a decision.
 
 ## 4. Question-answering workflow
 
@@ -183,7 +193,7 @@ The two environments are separate intentionally. The paths above describe the cu
 ## 6. Data boundaries
 
 - **Matter boundary:** document workspaces and retrieval are associated with a selected matter.
-- **Review boundary:** content is not intended to become index-eligible solely because extraction or automated quality assessment succeeded; the review workflow provides an approval/quarantine step.
+- **Review boundary:** auto-cleared content and short chunks are eligible under the versioned policy; text-integrity and OCR-confidence flags require a recorded reviewer decision before indexing; unreadable or invalid chunks are excluded.
 - **Source boundary:** answers can cite only the evidence provided to the model. The application checks that the cited source IDs are valid.
 - **Cloud boundary:** Phi-4-mini runs locally. Gemini receives the question and selected passages only after the user agrees to share them.
 - **Provider boundary:** the application does not automatically switch to another model when a provider fails.
