@@ -187,13 +187,16 @@ class LegalChunkQualityTests(unittest.TestCase):
         by_id = {row["chunk_id"]: row for row in assessments}
         indexable = read_jsonl("indexable_chunks.jsonl")
         review_required = read_jsonl("review_required_chunks.jsonl")
+        quarantined = read_jsonl("quarantined_chunks.jsonl")
 
-        for chunk in review_required:
-            assessment = by_id[chunk["chunk_id"]]
+        for assessment in assessments:
             assessment.pop("human_review_required", None)
             assessment["policy_version"] = "1.0.0"
+        for chunk in review_required:
+            assessment = by_id[chunk["chunk_id"]]
             assessment["indexing_eligible_by_default"] = True
-            chunk["quality_assessment"] = assessment
+        for chunk in indexable + review_required + quarantined:
+            chunk["quality_assessment"] = by_id[chunk["chunk_id"]]
 
         write_jsonl("chunk_assessments.jsonl", assessments)
         write_jsonl("indexable_chunks.jsonl", indexable + review_required)
