@@ -344,7 +344,7 @@ def test_retrieval_rejects_index_when_reviewer_decision_changes(tmp_path):
             "chunk_id": "chunk-1",
             "decision": "quarantine",
             "notes": "Reviewer rejected the extracted text.",
-        }) + "\\n",
+        }) + "\n",
         encoding="utf-8",
     )
 
