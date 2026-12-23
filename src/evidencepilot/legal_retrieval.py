@@ -135,15 +135,31 @@ class LegalRetrievalService:
             raise RuntimeError("No candidate passages were retrieved.")
         chronology_subqueries = _chronology_subqueries(query.strip())
         rerank_input = list(hybrid)
+        chronology_candidate_groups: list[dict[str, Any]] = []
+        chronology_reserved_ids: set[str] = set()
+
         if chronology_subqueries:
             seen_chunk_ids = {
                 str(item.get("chunk_id")) for item in rerank_input if item.get("chunk_id")
             }
-            # A small per-event candidate set supplements (but does not replace)
-            # the original hybrid search. It is matter-scoped by the same retriever.
             focused_k = min(max(4, min(candidate_k, 5)), candidate_k)
+
             for focused_query in chronology_subqueries:
                 focused_rows = retriever.retrieve(focused_query, candidate_k=focused_k)
+                group_ids = list(dict.fromkeys(
+                    str(item.get("chunk_id"))
+                    for item in focused_rows
+                    if item.get("chunk_id")
+                ))
+                reserved_ids = group_ids[:2]
+                chronology_reserved_ids.update(reserved_ids)
+
+                chronology_candidate_groups.append({
+                    "query": focused_query,
+                    "candidate_chunk_ids": group_ids,
+                    "reserved_chunk_ids": reserved_ids,
+                })
+
                 for item in focused_rows:
                     chunk_id = str(item.get("chunk_id") or "")
                     if chunk_id and chunk_id not in seen_chunk_ids:
@@ -154,15 +170,34 @@ class LegalRetrievalService:
             query.strip(), rerank_input, candidate_k=len(rerank_input)
         )
         effective_top_k = min(max(top_k, 12), len(reranked)) if chronology_subqueries else top_k
+
+        selected_results = reranked[:effective_top_k]
+        if chronology_reserved_ids:
+            reserved = [
+                item for item in reranked
+                if str(item.get("chunk_id")) in chronology_reserved_ids
+            ]
+            reserved_set = {str(item.get("chunk_id")) for item in reserved}
+            remaining = [
+                item for item in reranked
+                if str(item.get("chunk_id")) not in reserved_set
+            ]
+            selected_results = (reserved + remaining)[:effective_top_k]
+
         return {
             "workspace_id": self.workspace_id,
             "query": query.strip(),
             "hybrid_candidate_count": len(hybrid),
             "hybrid_candidates": hybrid,
-            "results": reranked[:effective_top_k],
-            "retrieval": "Dense + BM25 + RRF + Cross-encoder" + (" + event-targeted chronology retrieval" if chronology_subqueries else ""),
+            "results": selected_results,
+            "retrieval": "Dense + BM25 + RRF + Cross-encoder" + (
+                " + event-targeted chronology retrieval with evidence preservation"
+                if chronology_subqueries else ""
+            ),
             "retrieval_subqueries": chronology_subqueries,
             "chronology_expanded": bool(chronology_subqueries),
+            "chronology_candidate_groups": chronology_candidate_groups,
+            "chronology_reserved_chunk_ids": sorted(chronology_reserved_ids),
             "answer_generation": "not run in retrieval preview",
             "identifier_lookup_only": False,
         }

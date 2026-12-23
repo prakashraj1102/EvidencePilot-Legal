@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import pytest
 
-from evidencepilot.legal_retrieval import LegalRetrievalService, LegalRetrievalServiceManager
+from evidencepilot.legal_retrieval import (
+    LegalRetrievalService,
+    LegalRetrievalServiceManager,
+    _chronology_subqueries,
+)
 
 
 class FakeRetriever:
@@ -17,6 +21,17 @@ class FakeRetriever:
 
     def close(self):
         self.closed = True
+
+
+class QueryAwareFakeRetriever(FakeRetriever):
+    def __init__(self, hybrid_rows, focused_rows):
+        super().__init__(hybrid_rows)
+        self.focused_rows = focused_rows
+
+    def retrieve(self, query, candidate_k=20):
+        self.calls.append((query, candidate_k))
+        rows = self.focused_rows.get(query, self.rows)
+        return rows[:candidate_k]
 
 
 class FakeReranker:
@@ -65,6 +80,49 @@ def test_search_runs_hybrid_then_reranking_and_keeps_quality_metadata():
     assert result["results"][0]["automatic_review"]["quality_assessment"]["status"] == "flagged"
     assert retriever.calls == [("payment date", 10)]
     assert reranker.calls == [("payment date", 2, 2)]
+
+
+def test_chronology_search_preserves_top_two_candidates_per_event():
+    query = (
+        "Put these recorded events in chronological order: "
+        "agreement, amendment, final payment, handover, and late-charge waiver."
+    )
+    subqueries = _chronology_subqueries(query)
+    assert len(subqueries) == 5
+
+    hybrid_rows = [
+        candidate(f"global-{index}", 100 - index)
+        for index in range(20)
+    ]
+    focused_rows = {}
+    expected_reserved = set()
+
+    for index, subquery in enumerate(subqueries):
+        first_id = f"event-{index}-first"
+        second_id = f"event-{index}-second"
+        expected_reserved.update({first_id, second_id})
+        focused_rows[subquery] = [
+            candidate(first_id, 10 - index),
+            candidate(second_id, -10 - index),
+            candidate(f"event-{index}-third", -20 - index),
+        ]
+
+    retriever = QueryAwareFakeRetriever(hybrid_rows, focused_rows)
+    service = LegalRetrievalService(
+        "/tmp/project", "matter_123",
+        retriever=retriever, reranker=FakeReranker()
+    )
+
+    result = service.search(query, candidate_k=20, top_k=5)
+    selected_ids = {item["chunk_id"] for item in result["results"]}
+
+    assert expected_reserved.issubset(selected_ids)
+    assert len(result["results"]) == 12
+    assert len(result["chronology_candidate_groups"]) == 5
+    assert set(result["chronology_reserved_chunk_ids"]) == expected_reserved
+    assert "evidence preservation" in result["retrieval"]
+
+    service.close()
 
 
 @pytest.mark.parametrize("query", ["", "   ", None])

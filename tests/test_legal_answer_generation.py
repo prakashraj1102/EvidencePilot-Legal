@@ -8,6 +8,8 @@ from evidencepilot.legal_answer_generation import (
     LocalLegalAnswerGenerator,
     build_evidence_context,
     validate_model_output,
+    _build_explicit_chronology_answer,
+    _reliability_retry_reasons,
 )
 
 HASH = "a" * 64
@@ -133,6 +135,39 @@ def test_generator_calls_only_loopback_and_returns_provenance():
     assert payload["think"] is False
     assert payload["stream"] is False
     assert payload["format"]["type"] == "object"
+    assert payload["options"]["num_predict"] == 384
+
+
+def test_generator_uses_larger_output_budget_for_chronology(monkeypatch):
+    monkeypatch.setattr(
+        "evidencepilot.legal_answer_generation._reliability_retry_reasons",
+        lambda *_args: [],
+    )
+    model_response = {
+        "message": {"content": json.dumps({
+            "claims": [{
+                "text": "The event chronology is supported by the supplied evidence.",
+                "source_ids": ["S1"],
+            }],
+            "insufficient_evidence": False,
+            "insufficiency_reason": "",
+        })},
+        "done_reason": "stop",
+        "eval_count": 50,
+        "eval_duration": 1_000_000_000,
+    }
+
+    opener = FakeOpener(model_response)
+    generator = LocalLegalAnswerGenerator(opener=opener)
+
+    query = (
+        "Put these recorded events in chronological order: "
+        "agreement, amendment, final payment, handover, and late-charge waiver."
+    )
+    generator.generate(query, [candidate()], "matter-1")
+
+    payload = json.loads(opener.requests[1][0].data)
+    assert payload["options"]["num_predict"] == 768
 
 
 def test_generator_rejects_truncated_output():
@@ -418,3 +453,182 @@ def test_local_generator_uses_explicit_deadline_fallback():
         for warning in result["response_warnings"]
     )
     assert len(opener.requests) == 3
+
+
+def _chronology_query():
+    return (
+        "Put these recorded events in chronological order: "
+        "agreement, amendment, final payment, handover, and late-charge waiver."
+    )
+
+
+def _chronology_candidates():
+    return [
+        candidate(
+            "chron-agreement",
+            document_title="Sale and Purchase Agreement",
+            source_filename="01_sale_and_purchase_agreement.pdf",
+            text=(
+                "THIS SALE AND PURCHASE AGREEMENT is made on "
+                "10 January 2026 (the Agreement Date)."
+            ),
+        ),
+        candidate(
+            "chron-amendment",
+            document_title="Amendment No. 1",
+            source_filename="02_amendment_no_1.pdf",
+            text=(
+                "This Amendment No. 1 is executed on 10 March 2026. "
+                "This amendment takes effect on 10 March 2026."
+            ),
+        ),
+        candidate(
+            "chron-payment",
+            document_title="Final Balance Payment Receipt",
+            source_filename="04_final_payment_receipt.pdf",
+            text=(
+                "Description: Final balance payment\n"
+                "Date received: 19 March 2026\n"
+                "Amount (INR): 31,00,000"
+            ),
+        ),
+        candidate(
+            "chron-handover",
+            document_title="Property Handover Certificate",
+            source_filename="06_property_handover_certificate.pdf",
+            text=(
+                "Handover detail: Actual handover date\n"
+                "Recorded value: 22 March 2026"
+            ),
+        ),
+        candidate(
+            "chron-waiver",
+            document_title="Written Waiver of Late Payment Charge",
+            source_filename="05_late_charge_waiver_letter.pdf",
+            text=(
+                "Field: Waiver date\n"
+                "Value: 24 March 2026"
+            ),
+        ),
+    ]
+
+
+def test_explicit_chronology_builder_returns_sorted_cited_event_dates():
+    query = _chronology_query()
+    sources, register = build_evidence_context(
+        query, _chronology_candidates(), "matter-1", max_sources=12
+    )
+
+    answer = _build_explicit_chronology_answer(
+        query, sources, {item["source_id"] for item in sources}
+    )
+
+    assert answer is not None
+    assert [item["text"] for item in answer["claims"]] == [
+        "Agreement: 10 January 2026.",
+        "Amendment: 10 March 2026.",
+        "Final payment: 19 March 2026.",
+        "Handover: 22 March 2026.",
+        "Late-charge waiver: 24 March 2026.",
+    ]
+
+    expected_files = [
+        "01_sale_and_purchase_agreement.pdf",
+        "02_amendment_no_1.pdf",
+        "04_final_payment_receipt.pdf",
+        "06_property_handover_certificate.pdf",
+        "05_late_charge_waiver_letter.pdf",
+    ]
+
+    for claim, filename in zip(answer["claims"], expected_files):
+        assert len(claim["source_ids"]) == 1
+        source_id = claim["source_ids"][0]
+        assert register[source_id]["source_filename"] == filename
+
+
+def test_explicit_chronology_builder_refuses_missing_event_date():
+    query = _chronology_query()
+    candidates = _chronology_candidates()
+    candidates[0]["text"] = "The parties entered into the sale agreement."
+
+    sources, _ = build_evidence_context(
+        query, candidates, "matter-1", max_sources=12
+    )
+
+    answer = _build_explicit_chronology_answer(
+        query, sources, {item["source_id"] for item in sources}
+    )
+
+    assert answer is None
+
+
+def test_explicit_chronology_builder_refuses_ambiguous_event_date():
+    query = _chronology_query()
+    candidates = _chronology_candidates()
+    candidates.append(
+        candidate(
+            "chron-agreement-conflict",
+            document_title="Sale Agreement",
+            source_filename="agreement_copy.pdf",
+            text="The agreement is made on 11 January 2026.",
+        )
+    )
+
+    sources, _ = build_evidence_context(
+        query, candidates, "matter-1", max_sources=12
+    )
+
+    answer = _build_explicit_chronology_answer(
+        query, sources, {item["source_id"] for item in sources}
+    )
+
+    assert answer is None
+
+
+def test_local_generator_prefers_deterministic_chronology_without_llm():
+    query = _chronology_query()
+    opener = SequencedFakeOpener([])
+    generator = LocalLegalAnswerGenerator(opener=opener)
+
+    result = generator.generate(
+        query, _chronology_candidates(), "matter-1"
+    )
+
+    assert [item["text"] for item in result["claims"]] == [
+        "Agreement: 10 January 2026.",
+        "Amendment: 10 March 2026.",
+        "Final payment: 19 March 2026.",
+        "Handover: 22 March 2026.",
+        "Late-charge waiver: 24 March 2026.",
+    ]
+    assert result["answer_generation"] == "deterministic_chronology"
+    assert result["model"] is None
+    assert result["metrics"]["model_calls"] == 0
+    assert result["external_api_used"] is False
+    assert len(opener.requests) == 0
+
+
+def test_chronology_validator_rejects_correct_pairs_in_wrong_order():
+    query = _chronology_query()
+    sources, _ = build_evidence_context(
+        query, _chronology_candidates(), "matter-1", max_sources=12
+    )
+
+    wrong_order = {
+        "claims": [{
+            "text": (
+                "Late-charge waiver: 24 March 2026; "
+                "Handover: 22 March 2026; "
+                "Final payment: 19 March 2026; "
+                "Amendment: 10 March 2026; "
+                "Agreement: 10 January 2026."
+            ),
+            "source_ids": [item["source_id"] for item in sources],
+        }],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    }
+
+    reasons = _reliability_retry_reasons(query, wrong_order, sources)
+
+    assert any("chronological order" in reason for reason in reasons)
