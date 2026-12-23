@@ -303,6 +303,135 @@ def _unique_dates(text: str) -> list[str]:
 
 
 
+
+def _build_explicit_chronology_answer(
+    query: str,
+    sources: list[dict[str, Any]],
+    allowed_ids: set[str],
+) -> dict[str, Any] | None:
+    """Build a chronology only when every requested event has one explicit date."""
+    date = (
+        r"(?P<date>\d{1,2}\s+(?:January|February|March|April|May|June|"
+        r"July|August|September|October|November|December)\s+\d{4})"
+    )
+
+    event_rules = (
+        (
+            "Agreement",
+            r"\bagreement\b",
+            (
+                rf"\bagreement\s+is\s+made\s+on\s+{date}",
+                rf"\bagreement date\s*:\s*{date}",
+            ),
+        ),
+        (
+            "Amendment",
+            r"\bamendment\b",
+            (
+                rf"\bthis\s+amendment(?:\s+no\.?\s*1)?\s+is\s+executed\s+on\s+{date}",
+                rf"\bthis\s+amendment(?:\s+no\.?\s*1)?\s+takes\s+effect\s+on\s+{date}",
+                rf"\bamendment date\s*:\s*{date}",
+                rf"\beffective date\s*:\s*{date}",
+            ),
+        ),
+        (
+            "Final payment",
+            r"\bfinal\s+(?:payment|balance)\b",
+            (
+                rf"\bdescription\s*:\s*final\s+(?:balance\s+)?payment\s*\r?\n"
+                rf"\s*date received\s*:\s*{date}",
+                rf"\bfinal\s+balance\b.{{0,160}}?\bwas\s+received\s+on\s+{date}",
+            ),
+        ),
+        (
+            "Handover",
+            r"\bhandover\b",
+            (
+                rf"\bhandover detail\s*:\s*actual handover date\s*\r?\n"
+                rf"\s*recorded value\s*:\s*{date}",
+                rf"\bphysical possession\b.{{0,120}}?\bdelivered\s+on\s+{date}",
+                rf"\bactual handover\b.{{0,100}}?\b(?:took place|occurred)\s+on\s+{date}",
+            ),
+        ),
+        (
+            "Late-charge waiver",
+            r"\bwaiver\b",
+            (
+                rf"\bfield\s*:\s*waiver date\s*\r?\n\s*value\s*:\s*{date}",
+                rf"\bwaiver date\s*:\s*{date}",
+            ),
+        ),
+    )
+
+    chronology = []
+
+    for label, query_pattern, evidence_patterns in event_rules:
+        if not re.search(query_pattern, query, re.IGNORECASE):
+            continue
+
+        date_sources: dict[Any, str] = {}
+
+        for source in sources:
+            source_id = str(source.get("source_id") or "")
+            if source_id not in allowed_ids:
+                continue
+
+            text = str(source.get("text") or "")
+            metadata = " ".join(
+                str(source.get(key) or "")
+                for key in ("document_title", "source_filename", "section")
+            )
+
+            patterns = list(evidence_patterns)
+
+            # A generic "Dated ..." statement is accepted only within a
+            # source explicitly identified as a waiver document.
+            if label == "Late-charge waiver" and re.search(
+                r"\bwaiver\b", metadata, re.IGNORECASE
+            ):
+                patterns.append(rf"\bdated\s+{date}")
+
+            for pattern in patterns:
+                for match in re.finditer(
+                    pattern, text, re.IGNORECASE | re.DOTALL
+                ):
+                    parsed_date = _date_value(match.group("date"))
+                    if parsed_date is not None:
+                        date_sources.setdefault(parsed_date, source_id)
+
+        # Missing or conflicting dates must never produce a guessed answer.
+        if len(date_sources) != 1:
+            return None
+
+        parsed_date, source_id = next(iter(date_sources.items()))
+        display_date = f"{parsed_date.day} {parsed_date.strftime('%B %Y')}"
+
+        chronology.append({
+            "date": parsed_date,
+            "text": f"{label}: {display_date}.",
+            "source_id": source_id,
+        })
+
+    if len(chronology) < 2:
+        return None
+
+    chronology.sort(key=lambda item: item["date"])
+
+    raw = json.dumps({
+        "claims": [
+            {
+                "text": item["text"],
+                "source_ids": [item["source_id"]],
+            }
+            for item in chronology
+        ],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    })
+
+    return validate_model_output(raw, allowed_ids)
+
+
 def _normalise_evidence_value(value: str) -> str:
     return re.sub(r"[^a-z0-9]", "", str(value).casefold())
 
@@ -969,26 +1098,87 @@ def _reliability_retry_reasons(
             "statement and do not assert an amendment effect that the evidence contradicts."
         )
 
-    # A multi-event chronology answer must contain event/date pairs, not only
-    # event labels. Trigger a retry only when the supplied passages contain
-    # enough distinct dates to support the requested number of events.
+    # Validate event/date associations, citations and chronological order.
     if _is_chronology_query(query):
-        event_patterns = (
-            r"\bagreement\b",
-            r"\bamendment\b",
-            r"\bfinal\s+(?:payment|balance)\b",
-            r"\bhandover\b",
-            r"\bwaiver\b",
+        expected = _build_explicit_chronology_answer(
+            query,
+            sources,
+            {str(item.get("source_id")) for item in sources},
         )
-        requested_events = sum(bool(re.search(pattern, query_lower)) for pattern in event_patterns)
-        source_dates = _unique_dates(source_text)
-        claim_dates = _unique_dates(claim_text)
-        if requested_events >= 2 and len(source_dates) >= requested_events and len(claim_dates) < requested_events:
-            reasons.append(
-                f"The question names {requested_events} events and the supplied evidence contains at least "
-                f"{requested_events} distinct dates, but the answer contains only {len(claim_dates)} dates. "
-                "Return each requested event/date pair with its explicitly recorded date, sorted earliest to latest."
+
+        if expected:
+            matched_positions = []
+
+            for expected_claim in expected["claims"]:
+                expected_pair = re.sub(
+                    r"\s+", " ", expected_claim["text"].rstrip(".")
+                ).casefold()
+                required_source_ids = set(expected_claim["source_ids"])
+                match_position = None
+
+                for claim_index, claim in enumerate(claims):
+                    if not isinstance(claim, dict):
+                        continue
+
+                    claim_text = re.sub(
+                        r"\s+", " ", str(claim.get("text") or "")
+                    ).casefold()
+                    cited_ids = set(claim.get("source_ids") or [])
+
+                    position = claim_text.find(expected_pair)
+
+                    if (
+                        position >= 0
+                        and required_source_ids.issubset(cited_ids)
+                    ):
+                        match_position = (claim_index, position)
+                        break
+
+                if match_position is None:
+                    reasons.append(
+                        f"The answer is missing or misassigns "
+                        f"{expected_claim['text']} or does not cite its "
+                        "supporting passage."
+                    )
+                else:
+                    matched_positions.append(match_position)
+
+            if (
+                len(matched_positions) == len(expected["claims"])
+                and matched_positions != sorted(matched_positions)
+            ):
+                reasons.append(
+                    "The event/date pairs are not presented in chronological order. "
+                    "Sort them from earliest to latest."
+                )
+        else:
+            # Fall back to a completeness check when the explicit event
+            # extractor does not recognize the source's wording format.
+            event_patterns = (
+                r"\bagreement\b",
+                r"\bamendment\b",
+                r"\bfinal\s+(?:payment|balance)\b",
+                r"\b(?:handover|hand over)\b",
+                r"\bwaiver\b",
             )
+            requested_events = sum(
+                bool(re.search(pattern, query_lower))
+                for pattern in event_patterns
+            )
+            source_dates = _unique_dates(source_text)
+            claim_dates = _unique_dates(claim_text)
+
+            if (
+                requested_events >= 2
+                and len(source_dates) >= requested_events
+                and len(claim_dates) < requested_events
+            ):
+                reasons.append(
+                    "The supplied evidence contains dates, but a complete "
+                    "event/date pair mapping could not be verified. Include "
+                    "the requested event/date pairs in chronological order; "
+                    "do not substitute an unrelated date for a missing event."
+                )
 
     return reasons
 
@@ -1472,8 +1662,14 @@ class LocalLegalAnswerGenerator:
                 query, identifier_type, identifier_corpus, workspace_id, self.model
             )
 
-        if _is_chronology_query(query):
+        is_chronology = _is_chronology_query(query)
+        if is_chronology:
             max_sources = max(max_sources, 12)
+
+        output_token_budget = (
+            max(self.max_output_tokens, 768)
+            if is_chronology else self.max_output_tokens
+        )
 
         sources, register = build_evidence_context(
             query, candidates, workspace_id, max_sources=max_sources
@@ -1486,6 +1682,27 @@ class LocalLegalAnswerGenerator:
             )
 
         allowed_ids = {source["source_id"] for source in sources}
+
+        # Use explicit evidence extraction when every requested event is unambiguous.
+        if _is_chronology_query(query):
+            deterministic_answer = _build_explicit_chronology_answer(
+                query, sources, allowed_ids
+            )
+            if deterministic_answer is not None:
+                deterministic_answer.update({
+                    "query": query.strip(),
+                    "model": None,
+                    "sources": sources,
+                    "source_register": register,
+                    "metrics": {"mode": "deterministic", "model_calls": 0},
+                    "answer_generation": "deterministic_chronology",
+                    "external_api_used": False,
+                })
+                deterministic_answer["response_warnings"].append(
+                    "Chronology was constructed from explicitly labelled evidence. "
+                    "LLM generation was not required."
+                )
+                return deterministic_answer
         allowed_labels = ", ".join(f"[{source_id}]" for source_id in sorted(allowed_ids, key=lambda value: int(value[1:])))
         prompt = (
             "The user's question defines the scope. Answer only what is asked; "
@@ -1517,7 +1734,7 @@ class LocalLegalAnswerGenerator:
             "options": {
                 "temperature": 0,
                 "num_ctx": self.context_tokens,
-                "num_predict": self.max_output_tokens,
+                "num_predict": output_token_budget,
             },
         })
         elapsed = time.perf_counter() - started
@@ -1558,7 +1775,7 @@ class LocalLegalAnswerGenerator:
                 "options": {
                     "temperature": 0,
                     "num_ctx": self.context_tokens,
-                    "num_predict": self.max_output_tokens,
+                    "num_predict": output_token_budget,
                 },
             })
             elapsed += time.perf_counter() - retry_started
@@ -1580,6 +1797,10 @@ class LocalLegalAnswerGenerator:
                     )
                 if fallback_answer is None:
                     fallback_answer = _build_explicit_deadline_comparison_answer(
+                        query, sources, allowed_ids
+                    )
+                if fallback_answer is None:
+                    fallback_answer = _build_explicit_chronology_answer(
                         query, sources, allowed_ids
                     )
 
