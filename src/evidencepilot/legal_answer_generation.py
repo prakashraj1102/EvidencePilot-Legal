@@ -922,6 +922,286 @@ def _build_explicit_outstanding_balance_answer(
     return validate_model_output(raw, allowed_ids)
 
 
+
+def _build_explicit_total_received_answer(
+    query: str,
+    sources: list[dict[str, Any]],
+    allowed_ids: set[str],
+) -> dict[str, Any] | None:
+    """Answer a dated total-received question from one explicit receipt record."""
+    query_lower = str(query or "").casefold()
+    if not (
+        re.search(r"\btotal\b", query_lower)
+        and re.search(r"\breceived\b", query_lower)
+        and re.search(r"\b(?:how much|what amount|amount)\b", query_lower)
+    ):
+        return None
+
+    stage = _requested_receipt_stage(query)
+    requested_dates = _unique_dates(query)
+    if stage is None or len(requested_dates) != 1:
+        return None
+
+    requested_date = _date_value(requested_dates[0])
+    if requested_date is None:
+        return None
+
+    stage_sources = [
+        source for source in sources
+        if re.search(
+            rf"\b{stage}\b",
+            " ".join(
+                str(source.get(key) or "")
+                for key in ("document_title", "source_filename", "section")
+            ).casefold(),
+        )
+    ]
+    if not stage_sources:
+        return None
+
+    date_pattern = _RELIABILITY_DATE_RE.pattern[2:-2]
+    records: list[tuple[str, str]] = []
+
+    for source in stage_sources:
+        source_id = str(source.get("source_id") or "")
+        if not source_id or source_id not in allowed_ids:
+            continue
+
+        for block in re.split(r"\n\s*\n", str(source.get("text") or "")):
+            if not re.search(
+                r"(?im)^\s*(?:Payment component|Description)\s*:\s*"
+                r"total received\s*$",
+                block,
+            ):
+                continue
+
+            date_match = re.search(
+                r"(?im)^\s*Date received\s*:\s*(?:As\s+at\s+)?("
+                + date_pattern + r")\s*$",
+                block,
+            )
+            amount_match = re.search(
+                r"(?im)^\s*Amount\s*\(\s*INR\s*\)\s*:\s*"
+                r"([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*$",
+                block,
+            )
+            if not date_match or not amount_match:
+                continue
+
+            record_date = _date_value(date_match.group(1))
+            if record_date == requested_date:
+                records.append((amount_match.group(1), source_id))
+
+    # Do not guess when there are zero or multiple matching records.
+    if len(records) != 1:
+        return None
+
+    amount, source_id = records[0]
+    raw = json.dumps({
+        "claims": [{
+            "text": (
+                f"The total received according to the {stage} receipt "
+                f"as at {requested_dates[0]} was INR {amount}."
+            ),
+            "source_ids": [source_id],
+        }],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    })
+    return validate_model_output(raw, allowed_ids)
+
+
+def _build_explicit_daily_late_charge_answer(
+    query: str,
+    sources: list[dict[str, Any]],
+    allowed_ids: set[str],
+) -> dict[str, Any] | None:
+    """Verify a requested daily charge against explicitly labelled calculation fields."""
+    query_lower = str(query or "").casefold()
+    if not (
+        re.search(r"\bcalculat(?:e|es|ed|ing|ion)\b", query_lower)
+        and re.search(r"\blate[\s-]+(?:payment[\s-]+)?charge\b", query_lower)
+    ):
+        return None
+
+    number_words = {
+        "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+        "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+    }
+
+    def parse_days(value: str) -> int | None:
+        match = re.fullmatch(
+            r"\s*(\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
+            r"\s+(?:calendar\s+)?days?(?:['’]s)?\s*",
+            value,
+            re.IGNORECASE,
+        )
+        if not match:
+            return None
+        token = match.group(1).casefold()
+        return int(token) if token.isdigit() else number_words[token]
+
+    def parse_money(value: str) -> Any | None:
+        from decimal import Decimal, InvalidOperation
+
+        match = re.search(
+            r"(?:\bINR\b\s*|₹\s*|Rs\.?\s*)?"
+            r"([0-9][0-9,]*(?:\.[0-9]{1,2})?)",
+            value,
+            re.IGNORECASE,
+        )
+        if not match:
+            return None
+        try:
+            return Decimal(match.group(1).replace(",", ""))
+        except InvalidOperation:
+            return None
+
+    def parse_rate(value: str) -> Any | None:
+        from decimal import Decimal, InvalidOperation
+
+        match = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*%", value)
+        if not match:
+            return None
+        try:
+            return Decimal(match.group(1))
+        except InvalidOperation:
+            return None
+
+    query_amounts = re.findall(
+        r"\bINR\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)",
+        query,
+        re.IGNORECASE,
+    )
+    query_rates = re.findall(r"\b([0-9]+(?:\.[0-9]+)?)\s*%", query)
+    query_days_match = re.search(
+        r"\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)"
+        r"\s+(?:calendar\s+)?days?(?:['’]s)?\b",
+        query,
+        re.IGNORECASE,
+    )
+    if len(query_amounts) != 1 or len(query_rates) != 1 or not query_days_match:
+        return None
+
+    from decimal import Decimal, InvalidOperation
+
+    try:
+        query_principal = Decimal(query_amounts[0].replace(",", ""))
+        query_rate = Decimal(query_rates[0])
+    except InvalidOperation:
+        return None
+
+    query_days_token = query_days_match.group(1).casefold()
+    query_days = (
+        int(query_days_token)
+        if query_days_token.isdigit()
+        else number_words[query_days_token]
+    )
+
+    label_map = {
+        "overdue amount": "principal",
+        "daily late charge rate": "rate",
+        "delay period": "days",
+        "calculated late payment charge": "calculated",
+    }
+    parsers = {
+        "principal": parse_money,
+        "rate": parse_rate,
+        "days": parse_days,
+        "calculated": parse_money,
+    }
+    field_records: dict[str, list[tuple[Any, str, str]]] = {
+        key: [] for key in label_map.values()
+    }
+
+    record_pattern = re.compile(
+        r"(?im)^\s*Calculation item\s*:\s*([^\r\n]+)\r?\n"
+        r"\s*Value\s*:\s*([^\r\n]+)"
+    )
+    for source in sources:
+        source_id = str(source.get("source_id") or "")
+        if not source_id or source_id not in allowed_ids:
+            continue
+
+        for match in record_pattern.finditer(str(source.get("text") or "")):
+            label = re.sub(r"\s+", " ", match.group(1).strip()).casefold()
+            field = label_map.get(label)
+            if field is None:
+                continue
+
+            display = match.group(2).strip()
+            parsed = parsers[field](display)
+            field_records[field].append((parsed, display, source_id))
+
+    def unique_field(field: str) -> tuple[Any, str, set[str]] | None:
+        records = field_records[field]
+        if not records or any(value is None for value, _, _ in records):
+            return None
+
+        values = {value for value, _, _ in records}
+        if len(values) != 1:
+            return None
+
+        value = records[0][0]
+        display = records[0][1]
+        ids = {source_id for _, _, source_id in records}
+        return value, display, ids
+
+    principal = unique_field("principal")
+    rate = unique_field("rate")
+    days = unique_field("days")
+    calculated = unique_field("calculated")
+    if not all((principal, rate, days, calculated)):
+        return None
+
+    principal_value, principal_display, principal_ids = principal
+    rate_value, rate_display, rate_ids = rate
+    days_value, _, days_ids = days
+    calculated_value, calculated_display, calculated_ids = calculated
+
+    # Never combine calculation inputs from different evidence chunks.
+    shared_source_ids = (
+        principal_ids & rate_ids & days_ids & calculated_ids
+    )
+    if not shared_source_ids:
+        return None
+
+    if (
+        principal_value != query_principal
+        or rate_value != query_rate
+        or days_value != query_days
+    ):
+        return None
+
+    independently_calculated = (
+        principal_value * rate_value * Decimal(days_value) / Decimal(100)
+    ).quantize(Decimal("0.01"))
+
+    if calculated_value.quantize(Decimal("0.01")) != independently_calculated:
+        return None
+
+    selected_ids = shared_source_ids
+    source_order = {
+        str(source.get("source_id")): index
+        for index, source in enumerate(sources)
+    }
+    citation_ids = sorted(selected_ids, key=lambda item: source_order[item])
+    period = "one day" if days_value == 1 else f"{days_value} days"
+
+    raw = json.dumps({
+        "claims": [{
+            "text": (
+                f"The {period} late-payment charge on {principal_display} "
+                f"at {rate_display} per day is {calculated_display}."
+            ),
+            "source_ids": citation_ids,
+        }],
+        "insufficient_evidence": False,
+        "insufficiency_reason": "",
+    })
+    return validate_model_output(raw, allowed_ids)
+
+
 def _build_explicit_unchanged_charge_answer(
     query: str,
     sources: list[dict[str, Any]],
@@ -2000,6 +2280,35 @@ class LocalLegalAnswerGenerator:
             )
 
         allowed_ids = {source["source_id"] for source in sources}
+
+        deterministic_builders = (
+            (
+                _build_explicit_total_received_answer,
+                "deterministic_total_received",
+                "Total received was extracted from one explicitly labelled receipt record. "
+                "No answer-generation model was used.",
+            ),
+            (
+                _build_explicit_daily_late_charge_answer,
+                "deterministic_daily_late_charge",
+                "The daily late charge was independently calculated and checked against "
+                "the explicitly labelled source calculation. No answer-generation model was used.",
+            ),
+        )
+        for builder, answer_mode, warning in deterministic_builders:
+            deterministic_answer = builder(query, sources, allowed_ids)
+            if deterministic_answer is not None:
+                deterministic_answer.update({
+                    "query": query.strip(),
+                    "model": None,
+                    "sources": sources,
+                    "source_register": register,
+                    "metrics": {"mode": "deterministic", "model_calls": 0},
+                    "answer_generation": answer_mode,
+                    "external_api_used": False,
+                })
+                deterministic_answer.setdefault("response_warnings", []).append(warning)
+                return deterministic_answer
 
         # Use explicit evidence extraction when every requested event is unambiguous.
         if _is_chronology_query(query):
