@@ -1,166 +1,150 @@
 # EvidencePilot Legal
 
-**A standalone, local-first, matter-scoped legal document assistant.**
+EvidencePilot Legal is a document research application for working with legal PDFs. It keeps documents organised by matter, extracts their contents, and makes the information searchable. Users can ask questions about a matter and receive answers with references to the source documents.
 
-EvidencePilot Legal organizes legal PDFs by matter, prepares source-traceable passages, supports quality review before indexing, and retrieves evidence for answer generation through local Phi-4-mini or optional online Gemini.
+The application runs locally by default using Phi-4-mini. Google Gemini is also available as an optional online provider.
 
-> **Important:** EvidencePilot Legal is a research and document-assistance prototype. It does not provide legal advice, determine legal rights, or replace review by a qualified legal professional. Answers can be incomplete or incorrect and should be checked against the cited source documents.
+> **Note:** EvidencePilot Legal is a research prototype, not a legal-advice service. Its answers may be incomplete or incorrect. Always check important information against the original documents and consult a qualified legal professional when needed.
 
 ## What it does
 
-- **Matter workspaces:** create and manage separate workspaces for civil, property, criminal, family, commercial, consumer, employment, and other matters.
-- **PDF registration:** validate uploaded PDFs, enforce the 50 MB per-file limit in the current UI, and preserve the original uploaded file unchanged.
-- **Document extraction:** use Docling by default, with a PyMuPDF extraction worker retained as an alternative. Docling pages are independently cross-checked with PyMuPDF; page severity and physical-page provenance are retained without replacing the primary extracted text.
-- **Legal-aware preparation:** create structure-aware chunks, preserving source offsets and table relationships such as headers, rows, and cells.
-- **Quality controls:** assess prepared chunks and carry page-level extraction checks into indexing eligibility. Auto-cleared chunks are eligible by policy; chunks on pages with blocking extraction findings, and other flagged chunks, remain out of the index until a reviewer explicitly keeps them searchable or quarantines them. Visual-only extraction findings remain visible warnings; hard-quarantined chunks are excluded.
-- **Matter-scoped indexing:** index auto-cleared content and flagged content explicitly kept searchable, using local Qdrant and BM25 retrieval data.
-- **Index recovery:** every index attempt is audited. A newer failed or interrupted attempt is shown as requiring recovery instead of reporting an older index as current. Retry re-applies the current eligible chunks, removes stale points, and verifies Qdrant before marking the run complete. Excluding a document also removes partial points left by a failed first attempt, even when no completed index run exists. During a partial update, retrieval fails closed if Qdrant no longer matches the last completed BM25 snapshot.
-- **Hybrid retrieval:** combine dense retrieval and BM25 using Reciprocal Rank Fusion (RRF), followed by cross-encoder reranking.
-- **Identifier lookup:** use a deterministic document-wide lookup path for supported identifier queries, with identifier-type checks intended to avoid confusing different reference types.
-- **Dual answer providers:** use offline/local Phi-4-mini through Ollama or optionally select online Gemini for cloud-based answer generation.
-- **Answer reliability:** validate structured responses and citation IDs, check evidence sufficiency, allow one corrective generation retry, and use deterministic fallbacks for supported legal scenarios.
-- **Synthetic evaluation:** maintain a versioned, fictional legal-document corpus and curated questions for repeatable retrieval and answer-quality checks.
+- **Matter workspaces:** Keep documents for different matters separate.
+- **PDF processing:** Extract text and tables while preserving the original PDF and retaining page references.
+- **Chunk review:** Check the quality of extracted passages. Flagged content can be kept searchable or quarantined by a reviewer.
+- **Search:** Find relevant passages using both semantic search and keyword matching.
+- **Answer generation:** Ask questions and receive structured answers with references to the supporting passages.
+- **Document lookup:** Handle supported identifiers through a deterministic lookup instead of relying on a language model.
+- **Evaluation:** Test retrieval and answer behaviour against a versioned set of fictional legal documents and questions.
 
-## Architecture
+## How it works
 
-The application has two main workflows: document ingestion and question answering. The diagrams and component responsibilities are documented in [docs/architecture.md](docs/architecture.md).
+The application has two main workflows.
 
-### Ingestion at a glance
+### Adding documents
 
 1. Create or select a matter.
-2. Register a PDF in that matter's workspace.
-3. Extract text and structure using the configured parser.
-4. Prepare source-linked legal chunks and assess their quality.
-5. Review flagged chunks. Choose **Keep searchable** or **Quarantine**; unresolved flagged chunks stay out of the index.
-6. Index auto-cleared chunks and flagged chunks explicitly kept searchable for that matter.
+2. Upload a PDF.
+3. Extract its text and structure.
+4. Prepare passages while retaining document, page and table information.
+5. Review flagged passages and decide whether to keep them searchable or quarantine them.
+6. Index eligible passages for that matter.
 
-### Question answering at a glance
+### Asking questions
 
-1. Submit a question within a selected matter.
-2. Route supported identifier queries through deterministic lookup; otherwise run hybrid retrieval.
-3. Fuse dense and BM25 candidates with RRF and rerank them.
-4. Build an evidence context from the selected passages.
-5. Generate an answer using the selected provider: local Phi-4-mini through Ollama or optional online Gemini.
-6. Validate the response structure and source IDs, then apply shared reliability checks before displaying the answer and supporting passages.
+1. Select a matter and enter a question.
+2. The application searches only the documents belonging to that matter.
+3. Dense search and BM25 keyword search find candidate passages.
+4. Reciprocal Rank Fusion combines the results, and a cross-encoder reranks them.
+5. The selected answer provider generates a response using the retrieved evidence.
+6. The application validates the response structure and citation IDs before showing the answer and its sources.
 
-### Provider selection and privacy
+Supported identifier questions use a separate deterministic lookup path.
 
-Document storage, indexing, and retrieval remain local. Gemini is an optional cloud provider, not an automatic fallback for Phi-4-mini. When Gemini is selected, the application requires explicit data-sharing acknowledgement before sending the user's question and selected evidence to the external API. Original PDFs, matter workspaces, and local indexes are not uploaded as part of this answer-generation request.
+## Answer providers and privacy
 
-Provider failures are surfaced rather than silently switching providers.
+Phi-4-mini (`phi4-mini:3.8b`) through Ollama is the default answer provider. It runs locally and does not require a Gemini API key.
+
+Google Gemini can be selected when online answer generation is needed. The user must acknowledge the data-sharing prompt before a request is sent. In that case, the question and selected evidence passages are sent to Gemini. The original PDFs, matter workspaces and local indexes are not uploaded as part of the answer request.
+
+The application does not automatically switch providers when one fails. It reports an error from the selected provider instead of silently falling back to another model.
 
 ## Technology
 
-| Area | Technology |
+| Part | Technology |
 |---|---|
 | User interface | Streamlit |
-| PDF extraction | Docling (default); PyMuPDF worker retained as an alternative |
-| Embeddings | `sentence-transformers/all-MiniLM-L6-v2` |
-| Vector search | Qdrant local storage |
-| Lexical search | BM25 (`rank-bm25`) |
-| Candidate fusion | Reciprocal Rank Fusion (RRF) |
+| PDF extraction | Docling, with PyMuPDF retained as an alternative and for page verification |
+| Text embeddings | `sentence-transformers/all-MiniLM-L6-v2` |
+| Vector search | Qdrant |
+| Keyword search | BM25 |
+| Result combination | Reciprocal Rank Fusion (RRF) |
 | Reranking | `cross-encoder/ms-marco-MiniLM-L6-v2` |
-| Answer generation | Local Phi-4-mini through Ollama; optional online Gemini API |
-| Data validation | Pydantic and project-specific validation/tests |
-| Evaluation | Versioned synthetic corpus and ground-truth benchmarks |
+| Local answer generation | Phi-4-mini through Ollama |
+| Optional online answer generation | Google Gemini |
+| Response validation | Pydantic and project-specific checks |
 
-## Runtime and local setup
+## Running the application
 
-The current development installation was tested on Ubuntu with Python 3.14.4. The dependency pins are recorded in:
+The application was tested on Ubuntu with Python 3.14.4. It uses separate Python environments for the main application and the Docling PDF-processing worker.
 
-- `requirements.txt` — main application environment.
-- `requirements-dev.txt` — main requirements plus pytest.
-- `requirements-docling.txt` — dedicated CPU-oriented Docling worker environment.
+The launcher uses these default environment paths:
 
-The main application and Docling worker are intentionally kept in separate Python environments. This avoids combining their heavyweight dependencies in one environment.
+- Main application: `~/Projects/EvidencePilot/.venv/bin/python`
+- Docling worker: `~/Projects/EvidencePilot/.venv-docling/bin/python`
 
-### Current machine configuration
+To use different environments, set `EVIDENCEPILOT_PYTHON` and `EVIDENCEPILOT_DOCLING_PYTHON` before launching.
 
-By default, `run_legal.sh` expects these sibling-project environments:
+The local Phi-4 provider requires Ollama to be running with `phi4-mini:3.8b` available. The embedding and reranker models must also be present in the local cache because the launcher uses offline mode.
 
-```text
-~/Projects/EvidencePilot/.venv
-~/Projects/EvidencePilot/.venv-docling
-```
+Run from the project root:
 
-This is a convenience for the current development machine, not a requirement of the application architecture. To use different environments, set the interpreter paths before launching:
+`./run_legal.sh`
 
-```bash
-export EVIDENCEPILOT_PYTHON="$HOME/path/to/main-venv/bin/python"
-export EVIDENCEPILOT_DOCLING_PYTHON="$HOME/path/to/docling-venv/bin/python"
-```
+### Optional Gemini provider
 
-The launcher sets Docling as the parser backend and enables Hugging Face offline mode. The required embedding and reranker models must therefore already be available in the local model cache.
+Add these settings to `.env`:
 
-### Ollama model
+`GEMINI_API_KEY=your_api_key_here`
 
-The answer generator is configured for `phi4-mini:3.8b`. Ensure Ollama is installed, its local service is running, and the model is available locally before using question answering.
+`GEMINI_MODEL=gemini-4-hydrogen`
 
-```bash
-ollama list
-```
-
-If the model is not present, obtain it through Ollama before running the application:
-
-```bash
-ollama pull phi4-mini:3.8b
-```
-
-### Launch
-
-From the project root:
-
-```bash
-./run_legal.sh
-```
-
-The launcher starts the Streamlit application. It fails early if either configured Python interpreter cannot be found.
+Keep the API key private. Gemini is optional and requires explicit user consent before selected evidence is sent to the provider.
 
 ## Tests
 
-Run the regression suite from the project root using the main application environment:
+Run the full test suite from the project root:
 
 ```bash
-PYTHONPATH=src python -m pytest -q --tb=short
+PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}" pytest -q
 ```
 
-The test suite covers document registration and processing, extraction adapters, preparation and table handling, quality review, indexing, retrieval, identifier lookup, answer validation, and benchmark scoring.
+At the EP-11 checkpoint, the full suite passed with **318 tests**.
 
-## Repository layout
+The tests cover document registration and processing, extraction, chunk preparation, quality review, indexing, retrieval, identifier lookup, answer validation, Gemini integration and benchmark scoring.
+
+## Evaluation
+
+The evaluation uses six fictional legal PDFs containing ten physical pages. Together, they form one sample property-sale matter with agreements, an amendment, payment receipts, a waiver letter and a handover certificate.
+
+The benchmark contains 50 questions: 43 use hybrid retrieval and 7 use identifier lookup. There are 44 answerable questions and 6 questions that cannot be answered from the supplied documents.
+
+The full benchmark v1.3 run reported:
+
+| Metric | Result |
+|---|---:|
+| Hybrid Hit@20 | 100% |
+| Hybrid Recall@20 | 99.15% |
+| Reranked Hit@5 | 100% |
+| Reranked Recall@5 | 95.68% |
+| Required-fact completeness | 86.36% (38/44) |
+| Abstention accuracy | 100% (6/6) |
+| Answer-generation failures | 0 |
+| Exact gold-chunk citation precision | 71.86% |
+| Evidence chunk coverage | 86.06% |
+
+Two questions that were incomplete in the full run were later checked separately after deterministic answer paths were added. LQ020 returned the total received from the initial receipt, and LQ043 returned the calculated one-day late charge. Both targeted checks passed. They are separate results and are not included in the full-run figures above.
+
+These results are from a small synthetic benchmark. They do not show how the application will perform on real legal matters. The evaluation method and limitations are described in [docs/evaluation.md](docs/evaluation.md).
+
+## Project structure
 
 ```text
 EvidencePilot-Legal/
-├── legal_app.py                   # Streamlit application entry point
-├── run_legal.sh                   # Local launcher and runtime configuration
-├── requirements*.txt              # Main, development, and Docling dependencies
-├── src/evidencepilot/             # Application and legal-RAG services/UI
-├── workers/                       # PDF extraction and chunk-preparation workers
-├── tests/                          # Regression and reliability tests
-├── evaluation/legal_retrieval/    # Synthetic corpus, ground truth, and runners
-├── docs/                           # Architecture and project documentation
-└── data/                           # Local runtime data; intentionally not committed
+├── legal_app.py
+├── run_legal.sh
+├── requirements*.txt
+├── src/evidencepilot/             # Application services and UI
+├── workers/                       # PDF extraction and preparation workers
+├── tests/                          # Automated tests
+├── evaluation/legal_retrieval/    # Synthetic corpus and benchmarks
+├── docs/                           # Architecture and evaluation notes
+└── data/                           # Local runtime data (not committed)
 ```
 
-## Data and repository hygiene
+## Data handling
 
-Runtime matter data, workspaces, local Qdrant collections, caches, and generated evaluation results are excluded from Git by `.gitignore`. The synthetic evaluation PDFs, corpus manifest, ground-truth benchmark versions, and evaluation scripts are tracked so that the benchmark setup can be reviewed and reproduced.
+Matter files, local indexes, caches, and generated evaluation results are runtime data and are excluded from Git. The tracked evaluation PDFs and benchmark files are fictional and are kept in the repository so that the tests can be repeated.
 
-Do not commit real client/case documents, matter workspaces, local vector-store files, secrets, or generated runtime records.
+Do not commit real client documents, matter workspaces, API keys, local Qdrant data or generated runtime records.
 
-## Evaluation scope
-
-See [evaluation results](docs/evaluation.md) for benchmark metrics, methodology, and known limitations.
-
-The checked-in evaluation corpus contains fictional documents and synthetic ground-truth questions. Its results are useful for controlled regression testing of this prototype; they are **not** evidence of performance on real legal matters, a guarantee of legal accuracy, or a substitute for domain-expert evaluation.
-
-### Benchmark highlights
-
-- **Retrieval:** 99.15% Hybrid Recall@20 and 90.34% Reranked Recall@5.
-- **Phi-4-mini answers:** 81.82% required-fact completeness (36/44) and 100% abstention accuracy (6/6).
-- **Evidence quality:** 63.14% exact gold-chunk citation precision and 79.81% evidence coverage.
-- **Testing:** 295 automated tests passed.
-
-These results use a 50-question synthetic legal benchmark. Answer metrics include targeted regression updates rather than a fresh full 50-question run. LQ036 subsequently passed a separate targeted chronology rerun using deterministic evidence extraction, with all five required facts and 100% exact gold-chunk citation precision; the model was not called. This targeted result is not incorporated into the 50-question aggregate. Gemini answer quality remains unmeasured due to API availability errors.
-## Current project status
-
-EvidencePilot Legal is maintained as a separate project from the original EvidencePilot research-paper application. The current local setup reuses the original project's Python environments, but the Legal source tree, runtime data locations, and Git repository are separate.
+For a closer look at the system design, see [docs/architecture.md](docs/architecture.md).
