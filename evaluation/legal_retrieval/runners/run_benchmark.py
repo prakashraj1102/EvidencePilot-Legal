@@ -187,7 +187,22 @@ def answer_metrics(question: dict[str, Any], answer: dict[str, Any]) -> dict[str
     text = claims_text(answer)
     normalized = norm_fact(text)
     required = [str(item) for item in question.get("required_facts", [])]
-    matched = [item for item in required if norm_fact(item) and norm_fact(item) in normalized]
+    aliases_by_fact = question.get("required_fact_aliases") or {}
+    matched = []
+
+    for item in required:
+        accepted_forms = [item]
+        aliases = aliases_by_fact.get(item, []) if isinstance(aliases_by_fact, dict) else []
+        if isinstance(aliases, str):
+            aliases = [aliases]
+        if isinstance(aliases, list):
+            accepted_forms.extend(str(alias) for alias in aliases)
+
+        if any(
+            norm_fact(form) and norm_fact(form) in normalized
+            for form in accepted_forms
+        ):
+            matched.append(item)
     insufficient = bool(answer.get("insufficient_evidence"))
     if question["answerable"]:
         complete = bool(required) and len(matched) == len(required)
@@ -324,6 +339,11 @@ def main() -> int:
     parser.add_argument("--answers", action="store_true",
                         help="Generate answers for general questions using the selected provider.")
     parser.add_argument("--question-ids", help="Optional comma-separated IDs for a focused rerun, e.g. LQ014.")
+    parser.add_argument(
+        "--ground-truth",
+        default="benchmark_v1.2.json",
+        help="Ground-truth filename under evaluation/legal_retrieval/ground_truth, or an absolute JSON path.",
+    )
     args = parser.parse_args()
 
     script = Path(__file__).resolve()
@@ -342,7 +362,12 @@ def main() -> int:
         raise SystemExit("Require candidate-k >= 1 and 1 <= top-k <= candidate-k.")
 
     base = root / "evaluation" / "legal_retrieval"
-    truth_path = base / "ground_truth" / "benchmark_v1.2.json"
+    truth_path = Path(args.ground_truth).expanduser()
+    if not truth_path.is_absolute():
+        truth_path = base / "ground_truth" / truth_path
+    if not truth_path.is_file():
+        raise SystemExit(f"Ground-truth file not found: {truth_path}")
+    truth_path = truth_path.resolve()
     truth = json.loads(truth_path.read_text(encoding="utf-8"))
     if args.question_ids:
         selected_ids = {part.strip() for part in args.question_ids.split(",") if part.strip()}
@@ -567,7 +592,8 @@ def main() -> int:
         "created_at_utc": datetime.now(timezone.utc).isoformat(),
         "benchmark_id": truth.get("benchmark_id"),
         "corpus_id": truth.get("corpus_id"),
-        "ground_truth_version": "benchmark_v1.2.json",
+        "ground_truth_version": truth_path.name,
+        "ground_truth_schema_version": truth.get("schema_version"),
         "selected_question_ids": [item["id"] for item in truth["questions"]],
         "workspace_id": args.workspace,
         "qdrant_path": str(qdrant_path),

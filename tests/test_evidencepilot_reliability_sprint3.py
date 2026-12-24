@@ -1,5 +1,7 @@
 from evidencepilot.legal_answer_generation import (
     _build_explicit_outstanding_balance_answer,
+    _build_explicit_total_received_answer,
+    _build_explicit_daily_late_charge_answer,
     _build_explicit_unchanged_charge_answer,
     _build_explicit_deadline_comparison_answer,
     _is_chronology_query,
@@ -840,3 +842,139 @@ def test_structured_monetary_refinement_skips_outstanding_balance_queries():
 
     assert result is answer
     assert result["claims"][0]["source_ids"] == ["S1", "S3"]
+
+
+
+def test_explicit_total_received_answer_matches_initial_receipt_date():
+    query = (
+        "How much had the seller received in total by 20 February 2026, "
+        "according to the initial receipt?"
+    )
+    sources = [{
+        "source_id": "S1",
+        "document_title": "Initial Payment Receipt and Account Summary",
+        "source_filename": "03_initial_payment_receipt.pdf",
+        "section": "Initial Payment Receipt and Account Summary",
+        "text": (
+            "Section: Initial Payment Receipt and Account Summary\n"
+            "Payment component: Total received\n"
+            "Date received: As at 20 February 2026\n"
+            "Amount (INR): 17,50,000"
+        ),
+    }]
+
+    answer = _build_explicit_total_received_answer(query, sources, {"S1"})
+
+    assert answer is not None
+    assert "INR 17,50,000" in answer["claims"][0]["text"]
+    assert answer["claims"][0]["source_ids"] == ["S1"]
+    assert answer["insufficient_evidence"] is False
+
+
+def test_explicit_total_received_answer_rejects_wrong_receipt_stage():
+    query = (
+        "How much had the seller received in total by 20 February 2026, "
+        "according to the initial receipt?"
+    )
+    sources = [{
+        "source_id": "S1",
+        "document_title": "Final Balance Payment Receipt",
+        "source_filename": "04_final_payment_receipt.pdf",
+        "section": "Final Balance Payment Receipt",
+        "text": (
+            "Payment component: Total received\n"
+            "Date received: As at 20 February 2026\n"
+            "Amount (INR): 17,50,000"
+        ),
+    }]
+
+    assert _build_explicit_total_received_answer(query, sources, {"S1"}) is None
+
+
+def test_explicit_daily_late_charge_is_verified_with_decimal():
+    query = (
+        "Using the contract rate, calculate one day's late charge "
+        "on INR 31,00,000 at 0.05% per day."
+    )
+    sources = [_source(
+        "S1",
+        "Calculation item: Overdue amount\n"
+        "Value: INR 31,00,000\n\n"
+        "Calculation item: Daily late charge rate\n"
+        "Value: 0.05%\n\n"
+        "Calculation item: Delay period\n"
+        "Value: 1 calendar day\n\n"
+        "Calculation item: Calculated late payment charge\n"
+        "Value: INR 1,550",
+    )]
+
+    answer = _build_explicit_daily_late_charge_answer(query, sources, {"S1"})
+
+    assert answer is not None
+    assert "INR 1,550" in answer["claims"][0]["text"]
+    assert answer["claims"][0]["source_ids"] == ["S1"]
+    assert answer["insufficient_evidence"] is False
+
+
+def test_explicit_daily_late_charge_rejects_inconsistent_recorded_amount():
+    query = (
+        "Using the contract rate, calculate one day's late charge "
+        "on INR 31,00,000 at 0.05% per day."
+    )
+    sources = [_source(
+        "S1",
+        "Calculation item: Overdue amount\n"
+        "Value: INR 31,00,000\n\n"
+        "Calculation item: Daily late charge rate\n"
+        "Value: 0.05%\n\n"
+        "Calculation item: Delay period\n"
+        "Value: 1 calendar day\n\n"
+        "Calculation item: Calculated late payment charge\n"
+        "Value: INR 155",
+    )]
+
+    assert _build_explicit_daily_late_charge_answer(query, sources, {"S1"}) is None
+
+
+def test_daily_late_charge_builder_does_not_capture_waiver_amount_questions():
+    query = "What amount of late-payment charge did the seller waive in writing?"
+    sources = [_source(
+        "S1",
+        "Calculation item: Overdue amount\n"
+        "Value: INR 31,00,000\n\n"
+        "Calculation item: Daily late charge rate\n"
+        "Value: 0.05%\n\n"
+        "Calculation item: Delay period\n"
+        "Value: 1 calendar day\n\n"
+        "Calculation item: Calculated late payment charge\n"
+        "Value: INR 1,550",
+    )]
+
+    assert _build_explicit_daily_late_charge_answer(query, sources, {"S1"}) is None
+
+
+def test_daily_charge_rejects_fields_split_across_sources():
+    query = (
+        "Using the contract rate, calculate one day's late charge "
+        "on INR 31,00,000 at 0.05% per day."
+    )
+    sources = [
+        _source(
+            "S1",
+            "Calculation item: Overdue amount\\n"
+            "Value: INR 31,00,000\\n\\n"
+            "Calculation item: Daily late charge rate\\n"
+            "Value: 0.05%",
+        ),
+        _source(
+            "S2",
+            "Calculation item: Delay period\\n"
+            "Value: 1 calendar day\\n\\n"
+            "Calculation item: Calculated late payment charge\\n"
+            "Value: INR 1,550",
+        ),
+    ]
+
+    assert _build_explicit_daily_late_charge_answer(
+        query, sources, {"S1", "S2"}
+    ) is None

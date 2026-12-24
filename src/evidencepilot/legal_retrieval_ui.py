@@ -70,9 +70,26 @@ def _render_answer(st, answer: dict) -> None:
             "No answer-generation model was used. This lookup was performed locally. Unindexed and quarantined content is outside this search scope."
         )
     elif metrics.get("mode") == "deterministic":
+        deterministic_messages = {
+            "deterministic_chronology": (
+                "Chronology answer: constructed from explicitly labelled evidence. "
+                "No answer-generation model was used."
+            ),
+            "deterministic_total_received": (
+                "Total received: extracted from an explicitly labelled receipt record. "
+                "No answer-generation model was used."
+            ),
+            "deterministic_daily_late_charge": (
+                "Late charge: independently calculated and checked against the source. "
+                "No answer-generation model was used."
+            ),
+        }
         st.caption(
-            "Chronology answer: constructed from explicitly labelled evidence. "
-            "No answer-generation model was used."
+            deterministic_messages.get(
+                answer_generation,
+                "Deterministic answer: constructed from explicitly labelled evidence. "
+                "No answer-generation model was used.",
+            )
         )
         st.caption(
             "Citation checks confirm that source IDs exist in the retrieved evidence. "
