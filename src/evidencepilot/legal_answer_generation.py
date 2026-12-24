@@ -476,6 +476,324 @@ def _labelled_address_values(sources: list[dict[str, Any]]) -> dict[str, set[str
 
 
 
+
+def _field_label_tokens(value: str) -> list[str]:
+    """Normalize structured field labels and possessive query wording."""
+    text = str(value).casefold().replace("’", "'")
+    text = re.sub(r"\b([a-z0-9]+)'s\b", r"\1", text)
+    return re.findall(r"[a-z0-9]+", text)
+
+
+def _token_phrase_present(phrase: str, text: str) -> bool:
+    """Check whether all normalized phrase tokens occur together."""
+    phrase_tokens = _field_label_tokens(phrase)
+    text_tokens = _field_label_tokens(text)
+
+    return bool(phrase_tokens) and any(
+        text_tokens[index:index + len(phrase_tokens)] == phrase_tokens
+        for index in range(len(text_tokens) - len(phrase_tokens) + 1)
+    )
+
+
+
+def _normalise_field_value(value: str) -> str:
+    """Normalize case and whitespace while preserving meaningful punctuation."""
+    return " ".join(str(value).casefold().split())
+
+
+def _refine_structured_field_citations(
+    query: str,
+    answer: dict[str, Any],
+    sources: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Keep the direct structured-field source for an unambiguous single-field answer."""
+    if answer.get("insufficient_evidence"):
+        return answer
+
+    claims = answer.get("claims") or []
+    if len(claims) != 1 or not isinstance(claims[0], dict):
+        return answer
+
+    query_lower = query.casefold()
+    if re.search(
+        r"\b(?:compare|comparison|between|across|both|each|respectively|"
+        r"versus|vs\.?|amendments?)\b",
+        query_lower,
+    ):
+        return answer
+
+    structured_records = []
+
+    for source in sources:
+        source_id = str(source.get("source_id") or "")
+        lines = str(source.get("text") or "").splitlines()
+
+        if not source_id:
+            continue
+
+        for index, line in enumerate(lines):
+            field_match = re.match(
+                r"^\s*Field\s*:\s*(.+?)\s*$",
+                line,
+                re.IGNORECASE,
+            )
+            if not field_match:
+                continue
+
+            field_label = field_match.group(1).strip()
+            field_value = None
+
+            for following in lines[index + 1:index + 4]:
+                if not following.strip():
+                    continue
+
+                value_match = re.match(
+                    r"^\s*Value\s*:\s*(.*?)\s*$",
+                    following,
+                    re.IGNORECASE,
+                )
+                if value_match:
+                    field_value = value_match.group(1).strip()
+
+                break
+
+            if field_value:
+                structured_records.append({
+                    "source_id": source_id,
+                    "label": field_label,
+                    "value": field_value,
+                })
+
+    matching_labels = {}
+
+    for record in structured_records:
+        label = record["label"]
+        tokens = _field_label_tokens(label)
+
+        if tokens and _token_phrase_present(label, query):
+            matching_labels.setdefault(tuple(tokens), label)
+
+    if not matching_labels:
+        return answer
+
+    # Prefer the most specific field, such as Seller address over Seller.
+    most_specific = [
+        label_tokens
+        for label_tokens in matching_labels
+        if not any(
+            label_tokens != other_tokens
+            and any(
+                other_tokens[index:index + len(label_tokens)] == label_tokens
+                for index in range(len(other_tokens) - len(label_tokens) + 1)
+            )
+            for other_tokens in matching_labels
+        )
+    ]
+
+    if len(most_specific) != 1:
+        return answer
+
+    requested_tokens = most_specific[0]
+    requested_label = matching_labels[requested_tokens]
+
+    matching_records = [
+        record for record in structured_records
+        if tuple(_field_label_tokens(record["label"])) == requested_tokens
+    ]
+
+    distinct_values = {
+        _normalise_field_value(record["value"])
+        for record in matching_records
+    }
+
+    # Conflicting field values must never be silently resolved.
+    if len(distinct_values) != 1:
+        return answer
+
+    expected_value = matching_records[0]["value"]
+    claim = claims[0]
+    claim_text = str(claim.get("text") or "")
+
+    if _normalise_field_value(expected_value) not in _normalise_field_value(claim_text):
+        return answer
+
+    # Sources follow retrieval order, so retain the first exact field/value source.
+    selected_source_id = matching_records[0]["source_id"]
+    original_ids = list(claim.get("source_ids") or [])
+
+    if original_ids == [selected_source_id]:
+        return answer
+
+    refined = dict(answer)
+    refined_claim = dict(claim)
+    refined_claim["source_ids"] = [selected_source_id]
+    refined["claims"] = [refined_claim]
+    refined["citation_ids_used"] = [selected_source_id]
+
+    refined["citation_refinement"] = {
+        "applied": True,
+        "method": "deterministic_exact_structured_field",
+        "field_label": requested_label,
+        "reason": (
+            "One unambiguous structured field/value pair was found, "
+            "and its exact value appears in the answer claim."
+        ),
+        "original_source_ids": original_ids,
+        "retained_source_ids": [selected_source_id],
+        "added_source_ids": (
+            [selected_source_id]
+            if selected_source_id not in original_ids else []
+        ),
+        "removed_source_ids": [
+            source_id for source_id in original_ids
+            if source_id != selected_source_id
+        ],
+    }
+
+    # This remains false: the operation is a narrow deterministic check,
+    # not a general semantic citation-support verification.
+    return refined
+
+
+def _refine_structured_monetary_citations(
+    query: str,
+    answer: dict[str, Any],
+    sources: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Refine citations only for explicit initial/final receipt aggregation questions."""
+    query_lower = str(query or "").casefold()
+    asks_multi_receipt_aggregation = bool(
+        re.search(r"\b(?:add|sum|combine|combined|calculate|total)\b", query_lower)
+        and re.search(r"\b(?:amounts?|payments?|receipts?)\b", query_lower)
+        and re.search(r"\b(?:initial|first)\b", query_lower)
+        and re.search(r"\b(?:final|last)\b", query_lower)
+        and not re.search(r"\b(?:outstanding|remaining)\b", query_lower)
+    )
+    if not asks_multi_receipt_aggregation:
+        return answer
+    if answer.get("insufficient_evidence"):
+        return answer
+
+    amount_pattern = re.compile(
+        r"(?i)\bINR\b[\s):]*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"
+        r"|₹\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"
+    )
+    structured_amount_pattern = re.compile(
+        r"(?i)^\s*Amount\s*\(INR\)\s*:\s*"
+        r"([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*$"
+    )
+
+    def normalize(value: str) -> str:
+        return re.sub(r"[^0-9.]", "", value)
+
+    amount_sources: dict[str, list[str]] = {}
+
+    for source in sources:
+        source_id = str(source.get("source_id") or "")
+        if not source_id:
+            continue
+
+        for line in str(source.get("text") or "").splitlines():
+            match = structured_amount_pattern.match(line)
+            if match:
+                amount = normalize(match.group(1))
+                ids = amount_sources.setdefault(amount, [])
+                if source_id not in ids:
+                    ids.append(source_id)
+
+    original_claims = answer.get("claims") or []
+    refined_claims = []
+    refinement_records = []
+
+    for index, claim in enumerate(original_claims, start=1):
+        if not isinstance(claim, dict):
+            refined_claims.append(claim)
+            continue
+
+        claim_text = str(claim.get("text") or "")
+        amounts = {
+            normalize(match.group(1) or match.group(2))
+            for match in amount_pattern.finditer(claim_text)
+        }
+        amounts.discard("")
+
+        # Leave computed or ambiguous values untouched.
+        if not amounts:
+            refined_claims.append(claim)
+            continue
+
+        selected_ids = set()
+        unambiguous = True
+
+        for amount in amounts:
+            matching_ids = amount_sources.get(amount, [])
+            if len(matching_ids) != 1:
+                unambiguous = False
+                break
+            selected_ids.update(matching_ids)
+
+        if not unambiguous:
+            refined_claims.append(claim)
+            continue
+
+        source_order = {
+            str(source.get("source_id")): position
+            for position, source in enumerate(sources)
+        }
+        retained_ids = sorted(
+            selected_ids,
+            key=lambda source_id: source_order[source_id],
+        )
+        original_ids = list(claim.get("source_ids") or [])
+
+        if original_ids == retained_ids:
+            refined_claims.append(claim)
+            continue
+
+        updated_claim = dict(claim)
+        updated_claim["source_ids"] = retained_ids
+        refined_claims.append(updated_claim)
+
+        refinement_records.append({
+            "claim_index": index,
+            "amounts": sorted(amounts),
+            "original_source_ids": original_ids,
+            "retained_source_ids": retained_ids,
+            "removed_source_ids": [
+                source_id for source_id in original_ids
+                if source_id not in retained_ids
+            ],
+            "added_source_ids": [
+                source_id for source_id in retained_ids
+                if source_id not in original_ids
+            ],
+        })
+
+    if not refinement_records:
+        return answer
+
+    refined = dict(answer)
+    refined["claims"] = refined_claims
+
+    used_ids = {
+        source_id
+        for claim in refined_claims
+        if isinstance(claim, dict)
+        for source_id in (claim.get("source_ids") or [])
+    }
+    refined["citation_ids_used"] = sorted(
+        used_ids,
+        key=lambda value: int(value[1:]),
+    )
+    refined["monetary_citation_refinement"] = {
+        "applied": True,
+        "method": "deterministic_exact_structured_inr_amount",
+        "claims": refinement_records,
+    }
+
+    # This is an exact structured-value check, not a general semantic judge.
+    return refined
+
 def _requested_receipt_stage(query: str) -> str | None:
     value = (query or "").casefold()
     initial = bool(re.search(r"\b(?:initial|first)\b.{0,60}\breceipt\b", value))
@@ -1827,6 +2145,8 @@ class LocalLegalAnswerGenerator:
                 answer = retry_answer
 
             response = retry_response
+        answer = _refine_structured_field_citations(query, answer, sources)
+        answer = _refine_structured_monetary_citations(query, answer, sources)
         generated = int(response.get("eval_count") or 0)
         duration_ns = int(response.get("eval_duration") or 0)
         return {

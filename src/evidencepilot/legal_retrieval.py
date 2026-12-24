@@ -31,6 +31,69 @@ def _chronology_subqueries(query: str) -> list[str]:
     )
     return [search for pattern, search in event_searches if re.search(pattern, lower)]
 
+def _normalize_field_label(value: str) -> str:
+    """Normalize a field label or query for exact phrase matching."""
+    text = value.casefold().replace("’", "'")
+    text = re.sub(r"\b([a-z0-9]+)'s\b", r"\1", text)
+    return " ".join(re.findall(r"[a-z0-9]+", text))
+
+
+def _table_field_labels(candidate: dict[str, Any]) -> list[str]:
+    """Read structured field labels from a table candidate."""
+    if str(candidate.get("structure_type") or "").casefold() != "table":
+        return []
+
+    text = "\n".join(
+        str(candidate.get(key) or "")
+        for key in ("text", "source_text")
+    )
+    return [
+        match.group(1).strip()
+        for match in re.finditer(r"(?im)^\s*Field:\s*(.+?)\s*$", text)
+        if match.group(1).strip()
+    ]
+
+
+def _requested_table_field(
+    query: str,
+    candidates: list[dict[str, Any]],
+) -> str | None:
+    """Find one unambiguous, explicitly requested table field."""
+    normalized_query = _normalize_field_label(query)
+    padded_query = f" {normalized_query} "
+    matching_labels: dict[str, str] = {}
+
+    for candidate in candidates:
+        for label in _table_field_labels(candidate):
+            normalized_label = _normalize_field_label(label)
+            if normalized_label and f" {normalized_label} " in padded_query:
+                matching_labels.setdefault(normalized_label, label)
+
+    # Prefer the most specific label, e.g. Seller address over Seller.
+    most_specific = [
+        label for label in matching_labels
+        if not any(
+            label != other and f" {label} " in f" {other} "
+            for other in matching_labels
+        )
+    ]
+
+    if len(most_specific) != 1:
+        return None
+    return matching_labels[most_specific[0]]
+
+
+def _candidate_has_table_field(
+    candidate: dict[str, Any],
+    requested_field: str,
+) -> bool:
+    normalized_requested = _normalize_field_label(requested_field)
+    return any(
+        _normalize_field_label(label) == normalized_requested
+        for label in _table_field_labels(candidate)
+    )
+
+
 class LegalRetrievalService:
     """Use hybrid search for general questions and corpus-only access for identifiers."""
 
@@ -171,6 +234,24 @@ class LegalRetrievalService:
         )
         effective_top_k = min(max(top_k, 12), len(reranked)) if chronology_subqueries else top_k
 
+        field_match_label = None
+        field_match_reserved_ids: set[str] = set()
+
+        if not chronology_subqueries:
+            field_match_label = _requested_table_field(query.strip(), rerank_input)
+            if field_match_label:
+                matching_candidate = next(
+                    (
+                        item for item in reranked
+                        if _candidate_has_table_field(item, field_match_label)
+                    ),
+                    None,
+                )
+                if matching_candidate:
+                    field_match_reserved_ids.add(
+                        str(matching_candidate["chunk_id"])
+                    )
+
         selected_results = reranked[:effective_top_k]
         if chronology_reserved_ids:
             reserved = [
@@ -183,6 +264,16 @@ class LegalRetrievalService:
                 if str(item.get("chunk_id")) not in reserved_set
             ]
             selected_results = (reserved + remaining)[:effective_top_k]
+        elif field_match_reserved_ids:
+            reserved = [
+                item for item in reranked
+                if str(item.get("chunk_id")) in field_match_reserved_ids
+            ]
+            remaining = [
+                item for item in reranked
+                if str(item.get("chunk_id")) not in field_match_reserved_ids
+            ]
+            selected_results = (reserved + remaining)[:effective_top_k]
 
         return {
             "workspace_id": self.workspace_id,
@@ -193,11 +284,16 @@ class LegalRetrievalService:
             "retrieval": "Dense + BM25 + RRF + Cross-encoder" + (
                 " + event-targeted chronology retrieval with evidence preservation"
                 if chronology_subqueries else ""
+            ) + (
+                " + exact table-field evidence preservation"
+                if field_match_reserved_ids else ""
             ),
             "retrieval_subqueries": chronology_subqueries,
             "chronology_expanded": bool(chronology_subqueries),
             "chronology_candidate_groups": chronology_candidate_groups,
             "chronology_reserved_chunk_ids": sorted(chronology_reserved_ids),
+            "field_match_label": field_match_label if field_match_reserved_ids else None,
+            "field_match_reserved_chunk_ids": sorted(field_match_reserved_ids),
             "answer_generation": "not run in retrieval preview",
             "identifier_lookup_only": False,
         }

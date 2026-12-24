@@ -4,6 +4,8 @@ from evidencepilot.legal_answer_generation import (
     _build_explicit_deadline_comparison_answer,
     _is_chronology_query,
     _reliability_retry_reasons,
+    _refine_structured_field_citations,
+    _refine_structured_monetary_citations,
 )
 from evidencepilot.legal_retrieval import _chronology_subqueries
 
@@ -548,3 +550,293 @@ def test_unchanged_charge_fallback_rejects_conflicting_explicit_clauses():
         sources,
         {"S1", "S2"},
     ) is None
+
+
+def test_structured_field_citation_refinement_keeps_exact_seller_source():
+    answer = {
+        "claims": [{
+            "text": "Ms. Kavya Sharma",
+            "source_ids": ["S1", "S2", "S3", "S4", "S5"],
+        }],
+        "citation_ids_used": ["S1", "S2", "S3", "S4", "S5"],
+        "semantic_support_checked": False,
+        "insufficient_evidence": False,
+    }
+    sources = [
+        _source(
+            "S1",
+            "Field: Seller\nValue: Ms. Kavya Sharma",
+        ),
+        _source("S2", "The agreement is between the Seller and Buyer."),
+        _source("S3", "The Seller agrees to transfer the property."),
+        _source("S4", "Amendment executed by Ms. Kavya Sharma (Seller)."),
+        _source("S5", "The Seller remains Ms. Kavya Sharma."),
+    ]
+
+    result = _refine_structured_field_citations(
+        "Who is identified as the seller in the sale agreement?",
+        answer,
+        sources,
+    )
+
+    assert result["claims"][0]["source_ids"] == ["S1"]
+    assert result["citation_ids_used"] == ["S1"]
+    assert result["citation_refinement"]["field_label"] == "Seller"
+    assert result["citation_refinement"]["removed_source_ids"] == [
+        "S2", "S3", "S4", "S5"
+    ]
+    assert result["semantic_support_checked"] is False
+    assert answer["claims"][0]["source_ids"] == ["S1", "S2", "S3", "S4", "S5"]
+
+
+def test_structured_field_refinement_prefers_specific_address_field():
+    answer = {
+        "claims": [{
+            "text": "12 Lotus Lane, Patna, Bihar 800001",
+            "source_ids": ["S1", "S2"],
+        }],
+        "citation_ids_used": ["S1", "S2"],
+        "insufficient_evidence": False,
+    }
+    sources = [
+        _source("S1", "Field: Seller\nValue: Ms. Kavya Sharma"),
+        _source(
+            "S2",
+            "Field: Seller address\n"
+            "Value: 12 Lotus Lane, Patna, Bihar 800001",
+        ),
+    ]
+
+    result = _refine_structured_field_citations(
+        "What is the seller's address?",
+        answer,
+        sources,
+    )
+
+    assert result["claims"][0]["source_ids"] == ["S2"]
+    assert result["citation_refinement"]["field_label"] == "Seller address"
+
+
+
+def test_structured_field_refinement_preserves_identifier_punctuation():
+    answer = {
+        "claims": [{
+            "text": "The property reference is PROP-DEMO-042.",
+            "source_ids": ["S1", "S2"],
+        }],
+        "citation_ids_used": ["S1", "S2"],
+        "insufficient_evidence": False,
+    }
+
+    sources = [
+        _source("S1", "Field: Property reference\\nValue: PROP-DEMO-042"),
+        _source("S2", "Field: Property reference\\nValue: PROP DEMO 042"),
+    ]
+
+    result = _refine_structured_field_citations(
+        "What is the property reference?",
+        answer,
+        sources,
+    )
+
+    assert result is answer
+
+def test_structured_field_refinement_skips_conflicting_values():
+    answer = {
+        "claims": [{
+            "text": "Ms. Kavya Sharma",
+            "source_ids": ["S1", "S2"],
+        }],
+        "citation_ids_used": ["S1", "S2"],
+        "insufficient_evidence": False,
+    }
+    sources = [
+        _source("S1", "Field: Seller\nValue: Ms. Kavya Sharma"),
+        _source("S2", "Field: Seller\nValue: Ms. Arjun Mehta"),
+    ]
+
+    result = _refine_structured_field_citations(
+        "Who is the seller?",
+        answer,
+        sources,
+    )
+
+    assert result is answer
+    assert result["claims"][0]["source_ids"] == ["S1", "S2"]
+
+
+def test_structured_field_refinement_skips_prose_and_cross_document_questions():
+    answer = {
+        "claims": [{
+            "text": "Ms. Kavya Sharma",
+            "source_ids": ["S1", "S2"],
+        }],
+        "citation_ids_used": ["S1", "S2"],
+        "insufficient_evidence": False,
+    }
+    prose_sources = [
+        _source("S1", "The Seller is Ms. Kavya Sharma."),
+        _source("S2", "The Seller remains Ms. Kavya Sharma."),
+    ]
+
+    prose_result = _refine_structured_field_citations(
+        "Who is the seller?",
+        answer,
+        prose_sources,
+    )
+    assert prose_result is answer
+
+    structured_sources = [
+        _source("S1", "Field: Seller\nValue: Ms. Kavya Sharma"),
+        _source("S2", "The amendment confirms the seller's identity."),
+    ]
+
+    comparison_result = _refine_structured_field_citations(
+        "Compare the seller in the sale agreement and the amendment.",
+        answer,
+        structured_sources,
+    )
+    assert comparison_result is answer
+
+
+def test_structured_monetary_citations_select_exact_amount_sources():
+    answer = {
+        "claims": [
+            {
+                "text": "Initial amount received (INR): 17,50,000",
+                "source_ids": ["S2", "S3"],
+            },
+            {
+                "text": "Final amount received (INR): 31,00,000",
+                "source_ids": ["S4"],
+            },
+            {
+                "text": "Total amount received (INR): 48,50,000",
+                "source_ids": ["S2", "S5"],
+            },
+        ],
+        "citation_ids_used": ["S2", "S3", "S4", "S5"],
+        "insufficient_evidence": False,
+    }
+    sources = [
+        _source(
+            "S1",
+            "Description: Final balance payment\n"
+            "Amount (INR): 31,00,000\n"
+            "Description: Cumulative payments received\n"
+            "Amount (INR): 48,50,000",
+        ),
+        _source(
+            "S2",
+            "Description: Total received\n"
+            "Amount (INR): 17,50,000",
+        ),
+        _source(
+            "S3",
+            "The initial receipt records INR 17,50,000.",
+        ),
+        _source(
+            "S4",
+            "The Seller confirms final payment was received.",
+        ),
+        _source(
+            "S5",
+            "The final receipt was issued by the Seller.",
+        ),
+    ]
+
+    result = _refine_structured_monetary_citations(
+        "Add the amounts in the initial and final receipts. "
+        "What total amount had the seller received?",
+        answer,
+        sources,
+    )
+
+    assert [claim["source_ids"] for claim in result["claims"]] == [
+        ["S2"], ["S1"], ["S1"]
+    ]
+    assert result["citation_ids_used"] == ["S1", "S2"]
+    assert result["monetary_citation_refinement"]["applied"] is True
+    assert len(result["monetary_citation_refinement"]["claims"]) == 3
+    assert answer["claims"][1]["source_ids"] == ["S4"]
+
+
+def test_structured_monetary_refinement_preserves_computed_amount_citations():
+    answer = {
+        "claims": [{
+            "text": "The calculated total is INR 48,50,000.",
+            "source_ids": ["S1", "S2"],
+        }],
+        "citation_ids_used": ["S1", "S2"],
+        "insufficient_evidence": False,
+    }
+    sources = [
+        _source("S1", "Initial receipt amount: INR 17,50,000."),
+        _source("S2", "Final payment amount: INR 31,00,000."),
+    ]
+
+    result = _refine_structured_monetary_citations(
+        "Add the amounts in the initial and final receipts. "
+        "What total amount had the seller received?",
+        answer,
+        sources,
+    )
+
+    assert result is answer
+
+
+def test_structured_monetary_refinement_skips_ambiguous_sources():
+    answer = {
+        "claims": [{
+            "text": "The amount received was INR 17,50,000.",
+            "source_ids": ["S1", "S2"],
+        }],
+        "citation_ids_used": ["S1", "S2"],
+        "insufficient_evidence": False,
+    }
+    sources = [
+        _source("S1", "Amount (INR): 17,50,000"),
+        _source("S2", "Amount (INR): 17,50,000"),
+    ]
+
+    result = _refine_structured_monetary_citations(
+        "Add the amounts in the initial and final receipts. "
+        "What total amount had the seller received?",
+        answer,
+        sources,
+    )
+
+    assert result is answer
+
+
+def test_structured_monetary_refinement_skips_outstanding_balance_queries():
+    query = (
+        "After the final receipt was issued, "
+        "what sale balance remained outstanding?"
+    )
+    answer = {
+        "claims": [{
+            "text": "The outstanding sale balance was INR 0.",
+            "source_ids": ["S1", "S3"],
+        }],
+        "citation_ids_used": ["S1", "S3"],
+        "insufficient_evidence": False,
+    }
+    sources = [
+        _source(
+            "S1",
+            "The Seller confirms that the final balance payment has been received. "
+            "The outstanding sale balance is INR 0 as at 19 March 2026.",
+        ),
+        _source(
+            "S3",
+            "Section: Final Balance Payment Receipt\n"
+            "Description: Outstanding sale balance\n"
+            "Amount (INR): 0",
+        ),
+    ]
+
+    result = _refine_structured_monetary_citations(query, answer, sources)
+
+    assert result is answer
+    assert result["claims"][0]["source_ids"] == ["S1", "S3"]

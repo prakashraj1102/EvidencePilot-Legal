@@ -240,3 +240,104 @@ def test_manager_invalidates_retrieval_when_index_signature_changes(monkeypatch,
     assert first._closed
     assert len(created) == 2
     manager.close()
+
+
+def test_search_reserves_exact_requested_table_field_candidate():
+    prose = [
+        candidate(f"prose-{index}", 100 - index)
+        for index in range(7)
+    ]
+    seller_table = candidate(
+        "seller-table",
+        1,
+        structure_type="table",
+        text=(
+            "Section: 1. Parties and Property\n"
+            "Field: Seller\n"
+            "Value: Ms. Kavya Sharma\n\n"
+            "Field: Seller address\n"
+            "Value: 12 Lotus Lane\n"
+        ),
+    )
+    retriever = FakeRetriever(prose + [seller_table])
+    service = LegalRetrievalService(
+        "/tmp/project", "matter_123",
+        retriever=retriever, reranker=FakeReranker(),
+    )
+
+    result = service.search(
+        "Who is identified as the seller in the sale agreement?",
+        candidate_k=8,
+        top_k=5,
+    )
+
+    assert result["results"][0]["chunk_id"] == "seller-table"
+    assert len(result["results"]) == 5
+    assert result["field_match_label"] == "Seller"
+    assert result["field_match_reserved_chunk_ids"] == ["seller-table"]
+    assert "exact table-field evidence preservation" in result["retrieval"]
+
+    service.close()
+
+
+def test_search_prefers_most_specific_requested_table_field():
+    seller_table = candidate(
+        "seller-table",
+        1,
+        structure_type="table",
+        text=(
+            "Field: Seller\n"
+            "Value: Ms. Kavya Sharma\n"
+            "Field: Seller address\n"
+            "Value: 12 Lotus Lane\n"
+        ),
+    )
+    retriever = FakeRetriever([
+        candidate("prose", 10),
+        seller_table,
+    ])
+    service = LegalRetrievalService(
+        "/tmp/project", "matter_123",
+        retriever=retriever, reranker=FakeReranker(),
+    )
+
+    result = service.search(
+        "What is the seller's address?",
+        candidate_k=2,
+        top_k=1,
+    )
+
+    assert result["results"][0]["chunk_id"] == "seller-table"
+    assert result["field_match_label"] == "Seller address"
+
+    service.close()
+
+
+def test_search_does_not_match_seller_question_to_seller_address_only():
+    seller_address_table = candidate(
+        "seller-address-table",
+        1,
+        structure_type="table",
+        text=(
+            "Field: Seller address\n"
+            "Value: 12 Lotus Lane\n"
+        ),
+    )
+    prose = candidate("prose", 10)
+    retriever = FakeRetriever([prose, seller_address_table])
+    service = LegalRetrievalService(
+        "/tmp/project", "matter_123",
+        retriever=retriever, reranker=FakeReranker(),
+    )
+
+    result = service.search(
+        "Who is the seller?",
+        candidate_k=2,
+        top_k=2,
+    )
+
+    assert result["results"][0]["chunk_id"] == "prose"
+    assert result["field_match_label"] is None
+    assert result["field_match_reserved_chunk_ids"] == []
+
+    service.close()
