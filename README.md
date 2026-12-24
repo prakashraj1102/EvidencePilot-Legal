@@ -158,9 +158,9 @@ The checked-in evaluation corpus contains fictional documents and synthetic grou
 - **Retrieval:** 99.15% Hybrid Recall@20 and 90.34% Reranked Recall@5.
 - **Phi-4-mini answers:** 81.82% required-fact completeness (36/44) and 100% abstention accuracy (6/6).
 - **Evidence quality:** 63.14% exact gold-chunk citation precision and 79.81% evidence coverage.
-- **Testing:** 285 automated tests passed.
+- **Testing:** 295 automated tests passed.
 
-These results use a 50-question synthetic legal benchmark. Answer metrics include targeted regression updates rather than a fresh full 50-question run. Gemini answer quality remains unmeasured due to API availability errors.
+These results use a 50-question synthetic legal benchmark. Answer metrics include targeted regression updates rather than a fresh full 50-question run. LQ036 subsequently passed a separate targeted chronology rerun using deterministic evidence extraction, with all five required facts and 100% exact gold-chunk citation precision; the model was not called. This targeted result is not incorporated into the 50-question aggregate. Gemini answer quality remains unmeasured due to API availability errors.
 ## Current project status
 
 EvidencePilot Legal is maintained as a separate project from the original EvidencePilot research-paper application. The current local setup reuses the original project's Python environments, but the Legal source tree, runtime data locations, and Git repository are separate.

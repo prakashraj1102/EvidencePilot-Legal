@@ -161,7 +161,15 @@ The complete provider-aware workflow is shown in the high-level component diagra
 9. **Citation validation:** the application checks that cited source IDs belong to the evidence supplied to the generator.
 10. **Reliability handling:** shared checks assess answer sufficiency and known failure patterns. One corrective generation retry is allowed.
 11. **Deterministic fallbacks:** supported cases can use programmatic answers constructed from explicit, unambiguous evidence when generation remains unreliable.
-12. **Provider isolation:** a Gemini failure does not silently switch to Phi-4-mini, and a Phi-4-mini failure does not silently switch to Gemini.
+12. **Provider isolation:** a Gemini failure does not silently switch
+    to Phi-4-mini, and a Phi-4-mini failure does not silently switch to Gemini.
+13. **Deterministic chronology:** when every requested event has exactly one
+    explicitly supported date in the selected evidence, the application constructs
+    the event/date claims in chronological order without invoking an answer model.
+    Missing or conflicting dates do not produce a guessed deterministic answer.
+14. **Answer display:** the UI distinguishes deterministic identifier and chronology
+    answers from model-generated answers, so deterministic results do not require
+    model latency or token metrics.
 
 ### Citation and semantic-support boundary
 
@@ -211,6 +219,6 @@ The two environments are separate intentionally. The paths above describe the cu
 - Phi-4-mini through Ollama is the local answer provider. Gemini is an optional online provider.
 - Gemini answer-generation tests encountered repeated HTTP 503 errors. Its answer quality has not yet been measured.
 - The benchmark uses fictional legal documents and does not establish performance on real legal matters.
-- One multi-event chronology question (LQ036) remains unresolved in the Phi-4 evaluation.
+- The original Phi-4 benchmark left LQ036 unresolved; a separate post-EP-07 deterministic chronology rerun passed. The targeted rerun is not part of the original benchmark aggregate.
 - Citation ID validation does not prove that every cited passage supports the generated claim.
 - Human verification against the original PDF is still necessary.

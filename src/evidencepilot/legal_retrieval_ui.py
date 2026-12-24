@@ -61,13 +61,24 @@ def _render_answer(st, answer: dict) -> None:
                 else:
                     st.text(exact_text)
 
-    if answer.get("answer_generation") == "deterministic_identifier_check":
+    answer_generation = answer.get("answer_generation")
+    metrics = answer.get("metrics") or {}
+
+    if answer_generation == "deterministic_identifier_check":
         st.caption(
             "Identifier lookup: deterministic local matching against all active eligible indexed chunks in this matter. "
             "No answer-generation model was used. This lookup was performed locally. Unindexed and quarantined content is outside this search scope."
         )
+    elif metrics.get("mode") == "deterministic":
+        st.caption(
+            "Chronology answer: constructed from explicitly labelled evidence. "
+            "No answer-generation model was used."
+        )
+        st.caption(
+            "Citation checks confirm that source IDs exist in the retrieved evidence. "
+            "They do not independently prove semantic support. Verify important statements against the original documents."
+        )
     else:
-        metrics = answer["metrics"]
         st.caption(
             f"Model: {answer['model']} · Generation time: {metrics['wall_seconds']} sec · "
             f"Generated tokens: {metrics['generated_tokens']} · "

@@ -57,7 +57,7 @@ The answer results above use the original 50-question Phi-4-mini benchmark with 
 
 Therefore, these are updated aggregate results, not a fresh single-run evaluation of all 50 questions.
 
-One question, LQ036, remains unresolved. It requires information from several events spread across multiple evidence chunks.
+The original LQ036 run was unresolved because it required information from several events spread across multiple evidence chunks. After EP-07, LQ036 was rerun individually and passed using deterministic chronology extraction. This targeted result is reported separately below and is not included in the historical 50-question aggregate.
 
 ## 5. Gemini evaluation
 
@@ -71,13 +71,36 @@ Retrieval succeeded for the tested questions, but answer generation was unavaila
 
 The project regression suite completed with:
 
-**285 tests passed.**
+**295 tests passed** after EP-08 deterministic answer UI integration.
 
 ## 7. Limitations
 
 - The benchmark contains only six fictional legal documents.
 - Results do not establish performance on real legal documents or legal accuracy.
-- One multi-event chronology question remains unresolved.
+- The full 50-question benchmark has not been rerun after EP-07. LQ036 has passed a separate targeted rerun.
 - Citation ID validation does not guarantee semantic support for every claim.
 - Gemini answer-generation quality remains unmeasured because of API availability issues.
 - Answers should be checked against the original documents by a human reviewer.
+
+## 8. Targeted chronology follow-up (EP-07)
+
+LQ036 asks for the chronological order of five recorded events. Its targeted
+post-EP-07 answer-generation rerun produced:
+
+| Metric | Result |
+|---|---:|
+| Required facts present | 5/5 (100%) |
+| Answer correctness under required-fact rule | 100% |
+| Exact gold-chunk citation precision | 100% |
+| Evidence-chunk coverage | 41.67% (5/12) |
+| Answer generation | Deterministic chronology |
+| Model calls | 0 |
+| External API calls | 0 |
+
+The answer cited one exact gold evidence chunk for each event. Evidence coverage
+is lower than 100% because the benchmark maps multiple acceptable evidence chunks
+to the question; the answer did not need to cite every mapped chunk.
+
+This was a single-question targeted rerun against the existing indexed synthetic
+corpus. It is not a fresh full 50-question benchmark and must not be combined with
+the historical aggregate metrics above.
